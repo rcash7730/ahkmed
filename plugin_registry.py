@@ -13,7 +13,9 @@ class PluginRegistry:
             'plugin': Plugin,
             'plugin': Plugin
         }
-        self.enabled_plugins =    def register_plugin(self, plugin_name: str):
+        self.enabled_plugins =  # Initialize enabled_plugins as an empty list
+
+    def register_plugin(self, plugin_name: str):
         if plugin_name not in self.plugins:
             raise ValueError(f"Unsupported plugin: {plugin_name}")
         self.plugins[plugin_name](self.config)
