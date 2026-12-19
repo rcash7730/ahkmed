@@ -33,5 +33,3 @@ class InferenceEngine:
         if provider not in self.providers:
             raise ValueError(f"Unsupported provider: {provider}")
         self.provider = self.providers[provider](self.config)
-
-    def select
