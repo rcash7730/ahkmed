@@ -28,4 +28,4 @@ class CharacterManager:
         if name not in self.characters:
             raise ValueError(f"Character '{name}' does not exist.")
         for key, value in kwargs.items():
-            self.characters[name
+            self.characters[name][
