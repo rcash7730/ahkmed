@@ -30,4 +30,4 @@ class AgentFramework:
         self.selected_agent = None
 
     def select_agent(self, agent_name: str):
-        if agent_name not in self.agents
+        if agent
