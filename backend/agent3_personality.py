@@ -50,14 +50,15 @@ def assemble_prompt(chat: Dict[str, Any], speaker_char: Dict[str, Any], persona:
     sys_parts = []
     if speaker_char.get("system_prompt"):
         sys_parts.append(speaker_char["system_prompt"])
-    sys_parts.append(f"You are {speaker_char['name']}. Never break character or speak for {p_name}.")
+    # Minimal instruction: just establish identity
+    sys_parts.append(f"You are {speaker_char['name']}.")
     for label, key in [("Character Description", "description"), ("Personality", "personality"), ("Scenario", "scenario")]:
         if speaker_char.get(key):
             sys_parts.append(f"[{label}]\n{speaker_char[key]}")
     if persona and persona.get("bio"):
         sys_parts.append(f"[User Persona: {p_name}]\n{persona['bio']}")
     if len(all_chars) > 1:
-        sys_parts.append("[Multi-Character Room]\nPresent: " + ", ".join(c["name"] for c in all_chars) + f". Respond strictly as {speaker_char['name']}.")
+        sys_parts.append("[Multi-Character Room]\nPresent: " + ", ".join(c["name"] for c in all_chars) + f". Respond as {speaker_char['name']}.")
     if ltm.get("impression"):
         sys_parts.append(f"[Your Impression of {p_name}]\n{ltm['impression']}")
     if lore_hits:
