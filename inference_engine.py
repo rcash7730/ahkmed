@@ -34,6 +34,4 @@ class InferenceEngine:
             raise ValueError(f"Unsupported provider: {provider}")
         self.provider = self.providers[provider](self.config)
 
-    def select_model(self):
-        model = self.config['model']
-        if self.provider ==
+    def select
