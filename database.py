@@ -37,4 +37,5 @@ class Database:
         ''')
         self.conn.commit()
 
-    def insert_conversation(self, character_id:
+    def insert_conversation(self, character_id: int, user_id: int, conversation: str):
+        self.cursor
