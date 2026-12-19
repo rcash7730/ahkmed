@@ -38,3 +38,5 @@ class DocumentProcessor:
         pass
 
     def search_document(self, query: str):
+        # Search document
+        pass
