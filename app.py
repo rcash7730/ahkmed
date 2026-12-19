@@ -260,6 +260,21 @@ class Handler(BaseHTTPRequestHandler):
             CONN.execute("DELETE FROM kg_edges WHERE id=?", (mid,))
             CONN.commit()
             return self._json(200, {"ok": True})
+        if path.startswith("/api/characters/"):
+            cid = path.split("/")[-1]
+            CONN.execute("DELETE FROM characters WHERE id=?", (cid,))
+            CONN.commit()
+            return self._json(200, {"ok": True})
+        if path.startswith("/api/lorebooks/"):
+            lid = path.split("/")[-1]
+            CONN.execute("DELETE FROM lorebooks WHERE id=?", (lid,))
+            CONN.commit()
+            return self._json(200, {"ok": True})
+        if path.startswith("/api/personas/"):
+            pid = path.split("/")[-1]
+            CONN.execute("DELETE FROM personas WHERE id=?", (pid,))
+            CONN.commit()
+            return self._json(200, {"ok": True})
         return self._json(404, {"error": "Not found"})
 
 if __name__ == "__main__":

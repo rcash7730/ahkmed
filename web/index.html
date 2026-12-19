@@ -65,6 +65,10 @@
         <textarea id="c-first" rows="2" placeholder="First Message"></textarea>
         <button class="btn" id="save-char-btn">Save Character</button>
       </div>
+      <div class="card">
+        <strong>Tag Filters</strong>
+        <div id="tag-filters" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px"></div>
+      </div>
       <div id="hub-grid" class="grid"></div>
       <div class="card">
         <strong>Lorebooks (World Info)</strong>
@@ -75,6 +79,16 @@
         <textarea id="l-content" rows="2" placeholder="Fact injected when keywords appear..."></textarea>
         <button class="btn" id="save-lore-btn">Add Lorebook Entry</button>
         <div id="lore-list"></div>
+      </div>
+      <div class="card">
+        <strong>Personas</strong>
+        <div id="persona-list" style="display:flex;flex-direction:column;gap:8px;margin-top:8px"></div>
+        <hr style="margin:12px 0;border-color:var(--border)">
+        <strong>Create / Edit Persona</strong>
+        <input id="p-name" placeholder="Persona Name" />
+        <textarea id="p-bio" rows="2" placeholder="Bio / Description"></textarea>
+        <button class="btn" id="save-persona-btn">Save Persona</button>
+        <input type="hidden" id="p-edit-id" />
       </div>
     </section>
 

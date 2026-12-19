@@ -1,4 +1,4 @@
-const state = { settings: {}, characters: [], personas: [], chats: [], lorebooks: [], mini_apps: [], currentChatId: null, messages: [] };
+const state = { settings: {}, characters: [], personas: [], chats: [], lorebooks: [], mini_apps: [], currentChatId: null, messages: [], selectedTags: new Set() };
 const $ = (id) => document.getElementById(id);
 const esc = (s) => (s || "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
@@ -22,6 +22,7 @@ document.querySelectorAll("#tabs button").forEach(btn => {
     btn.classList.add("active");
     $("tab-" + btn.dataset.tab).classList.add("active");
     if (btn.dataset.tab === "memory") loadMemoryTab();
+    if (btn.dataset.tab === "hub") renderHub();
   };
 });
 
@@ -153,12 +154,59 @@ $("ingest-btn").onclick = async () => {
 };
 
 function renderHub() {
-  $("hub-grid").innerHTML = state.characters.map(c => `<div class="card">
-    <div style="display:flex;justify-content:space-between"><strong>${esc(c.name)}</strong><button class="small-btn" onclick="startWith('${c.id}')">Chat</button></div>
+  // Collect all unique tags from characters
+  const allTags = new Set();
+  state.characters.forEach(c => (c.tags || []).forEach(t => allTags.add(t)));
+  const tagArray = Array.from(allTags).sort();
+  // Render tag filters
+  const tagFilterDiv = $("tag-filters");
+  tagFilterDiv.innerHTML = tagArray.map(tag => `
+    <button class="tag-filter-chip ${state.selectedTags.has(tag) ? 'active' : ''}" data-tag="${esc(tag)}" style="background:${state.selectedTags.has(tag) ? 'var(--accent)' : 'var(--card)'};color:${state.selectedTags.has(tag) ? '#fff' : 'var(--text)'};border:1px solid var(--border);padding:4px 10px;border-radius:99px;cursor:pointer;font-size:12px;">
+      ${esc(tag)}
+    </button>
+  `).join("");
+  tagFilterDiv.querySelectorAll(".tag-filter-chip").forEach(btn => {
+    btn.onclick = () => {
+      const tag = btn.dataset.tag;
+      if (state.selectedTags.has(tag)) state.selectedTags.delete(tag);
+      else state.selectedTags.add(tag);
+      renderHub();
+    };
+  });
+
+  // Filter characters by selected tags
+  const filteredChars = state.characters.filter(c => {
+    if (state.selectedTags.size === 0) return true;
+    return (c.tags || []).some(t => state.selectedTags.has(t));
+  });
+
+  // Render characters grid with delete buttons
+  $("hub-grid").innerHTML = filteredChars.map(c => `<div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center"><strong>${esc(c.name)}</strong><div><button class="small-btn" onclick="startWith('${c.id}')">Chat</button><button class="small-btn" style="background:#3a1a1a;color:#ff6b6b;border-color:#5a2a2a" onclick="deleteCharacter('${c.id}')">Delete</button></div></div>
     <div style="font-size:12px;color:var(--muted)">${esc(c.tagline || c.personality)}</div>
     <div>${(c.tags || []).map(t => `<span class="tag">${esc(t)}</span>`).join("")}</div>
   </div>`).join("");
-  $("lore-list").innerHTML = state.lorebooks.map(l => `<div style="font-size:12px;margin-top:6px"><b>${esc(l.title)}</b> [${esc(l.keywords)}]: ${esc(l.content)}</div>`).join("");
+
+  // Render lorebooks with delete buttons
+  $("lore-list").innerHTML = state.lorebooks.map(l => `<div style="font-size:12px;margin-top:6px;display:flex;justify-content:space-between;align-items:center"><span><b>${esc(l.title)}</b> [${esc(l.keywords)}]: ${esc(l.content)}</span><button class="small-btn" style="background:#3a1a1a;color:#ff6b6b;border-color:#5a2a2a" onclick="deleteLorebook('${l.id}')">Delete</button></div>`).join("");
+
+  // Render personas list with delete buttons and edit functionality
+  const personaList = $("persona-list");
+  personaList.innerHTML = state.personas.map(p => `<div style="display:flex;justify-content:space-between;align-items:center;padding:8px;background:var(--card);border:1px solid var(--border);border-radius:8px">
+    <div>
+      <strong>${esc(p.name)}</strong>
+      <div style="font-size:12px;color:var(--muted)">${esc(p.bio)}</div>
+    </div>
+    <div>
+      <button class="small-btn" onclick="editPersona('${p.id}')">Edit</button>
+      <button class="small-btn" style="background:#3a1a1a;color:#ff6b6b;border-color:#5a2a2a" onclick="deletePersona('${p.id}')">Delete</button>
+    </div>
+  </div>`).join("");
+
+  // Reset persona form
+  $("p-name").value = "";
+  $("p-bio").value = "";
+  $("p-edit-id").value = "";
 }
 
 window.startWith = async (cid) => {
@@ -295,6 +343,43 @@ $("mic-btn").onclick = () => {
   const rec = new SR();
   rec.onresult = (e) => { $("prompt-input").value += (e.results[0][0].transcript + " "); };
   rec.start();
+};
+
+// Persona functions
+$("save-persona-btn").onclick = async () => {
+  const id = $("p-edit-id").value || ("persona_" + Math.random().toString(36).substr(2, 8));
+  await api("/api/personas", { method: "POST", body: JSON.stringify({ id, name: $("p-name").value, bio: $("p-bio").value }) });
+  await bootstrap();
+  renderHub();
+};
+
+window.editPersona = (id) => {
+  const p = state.personas.find(x => x.id === id);
+  if (!p) return;
+  $("p-name").value = p.name;
+  $("p-bio").value = p.bio;
+  $("p-edit-id").value = p.id;
+};
+
+window.deletePersona = async (id) => {
+  if (!confirm("Delete this persona?")) return;
+  await fetch("/api/personas/" + id, { method: "DELETE" });
+  await bootstrap();
+  renderHub();
+};
+
+window.deleteCharacter = async (id) => {
+  if (!confirm("Delete this character?")) return;
+  await fetch("/api/characters/" + id, { method: "DELETE" });
+  await bootstrap();
+  renderHub();
+};
+
+window.deleteLorebook = async (id) => {
+  if (!confirm("Delete this lorebook entry?")) return;
+  await fetch("/api/lorebooks/" + id, { method: "DELETE" });
+  await bootstrap();
+  renderHub();
 };
 
 bootstrap();
