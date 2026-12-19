@@ -30,3 +30,5 @@ class Main:
         while True:
             line = input("Enter new script line (or 'done' to finish): ")
             if line.lower() == "done":
+                break
+            script_content += line + "\
