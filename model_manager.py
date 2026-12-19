@@ -5,6 +5,10 @@ import os
 import json
 from typing import Dict, List
 
+from ollama_model import OllamaModel
+from gguf_model import GGUFModel
+from open_router_model import OpenRouterModel
+
 class ModelManager:
     def __init__(self, config: Dict):
         self.config = config
@@ -26,5 +30,4 @@ class ModelManager:
         return self.models[model_name].get_metadata()
 
     def set_context_settings(self, context_settings: Dict):
-        if self.selected_model:
-            self.selected_model.set_context_settings(context_settings)
+        if
