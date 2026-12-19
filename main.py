@@ -40,4 +40,5 @@ class Main:
         # Search conversations
         pass
 
-    def edit_previous_messages(self, conversation
+    def edit_previous_messages(self, conversation_id: int):
+        # Edit previous messages
