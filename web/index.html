@@ -63,7 +63,14 @@
         </div>
         <textarea id="c-desc" rows="2" placeholder="Description & Personality"></textarea>
         <textarea id="c-first" rows="2" placeholder="First Message"></textarea>
+        <div style="margin-top:12px;padding:12px;border:1px solid var(--border);background:var(--panel);border-radius:8px;display:flex;flex-direction:column;gap:8px;max-width:420px;">
+          <div style="font-weight:bold;font-size:14px">Generate Character Portrait</div>
+          <input type="text" id="c-avatar-prompt" placeholder="Portrait prompt (e.g. anime woman, cyberpunk, fantasy elf)" style="padding:6px;width:100%;box-sizing:border-box">
+          <button id="gen-avatar-btn" class="small-btn">Generate Portrait</button>
+          <img id="c-avatar-preview" src="" style="max-width:100%;max-height:220px;display:none;margin-top:6px;border-radius:4px;border:1px solid var(--border)">
+        </div>
         <button class="btn" id="save-char-btn">Save Character</button>
+        <input type="hidden" id="c-avatar">
       </div>
       <div class="card">
         <strong>Tag Filters</strong>
