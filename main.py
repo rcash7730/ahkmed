@@ -28,4 +28,16 @@ class Main:
         # Create a new conversation
         pass
 
-    def rename_conversation(self, conversation_id:
+    def rename_conversation(self, conversation_id: int):
+        # Rename conversation
+        pass
+
+    def delete_conversation(self, conversation_id: int):
+        # Delete conversation
+        pass
+
+    def search_conversations(self, query: str):
+        # Search conversations
+        pass
+
+    def edit_previous_messages(self, conversation
