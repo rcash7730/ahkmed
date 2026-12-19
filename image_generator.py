@@ -5,6 +5,10 @@ import os
 import json
 from typing import Dict, List
 
+from stable_diffusion import StableDiffusion
+from comfyui import ComfyUI
+from automatic import Automatic
+
 class ImageGenerator:
     def __init__(self, config: Dict):
         self.config = config
