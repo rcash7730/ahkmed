@@ -5,8 +5,8 @@ from .agent6_storage import CONN, get_settings
 def split_reasoning(text: str) -> Tuple[str, str]:
     if not text:
         return "", ""
-    reasons = re.findall(r"<think>(.*?)</think>", text, flags=re.DOTALL)
-    clean = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
+    reasons = re.findall(r"(.*?)", text, flags=re.DOTALL)
+    clean = re.sub(r".*?", "", text, flags=re.DOTALL).strip()
     return "\n\n".join(r.strip() for r in reasons if r.strip()), clean
 
 def _endpoint_and_headers(settings: Dict[str, Any]):
@@ -96,4 +96,6 @@ def call_llm(messages: List[Dict[str, str]], stream: bool = False):
                 if not line.startswith("data:"):
                     continue
                 body = line[5:].strip()
-                if body
+                if not body:
+                    continue
+                if
