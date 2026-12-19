@@ -177,8 +177,41 @@ $("tavern-file").onchange = async (e) => {
 };
 
 $("save-char-btn").onclick = async () => {
-  await api("/api/characters", { method: "POST", body: JSON.stringify({ name: $("c-name").value, tags: $("c-tags").value.split(",").map(s=>s.trim()).filter(Boolean), voice_id: $("c-voice").value, description: $("c-desc").value, first_message: $("c-first").value }) });
+  await api("/api/characters", { method: "POST", body: JSON.stringify({ name: $("c-name").value, tags: $("c-tags").value.split(",").map(s=>s.trim()).filter(Boolean), voice_id: $("c-voice").value, description: $("c-desc").value, first_message: $("c-first").value, avatar_b64: $("c-avatar") ? $("c-avatar").value : undefined }) });
   await bootstrap();
+};
+
+// Avatar image generator for the Personalities tab
+(function injectAvatarGenerator() {
+  if (document.getElementById("avatar-generator")) return;
+  const box = document.createElement("div");
+  box.id = "avatar-generator";
+  box.style = "margin-top:16px;padding:12px;border:1px solid var(--border);background:var(--panel);border-radius:8px;display:flex;flex-direction:column;gap:8px;max-width:420px;";
+  box.innerHTML = `
+    <div style="font-weight:bold;font-size:14px">Generate Character Avatar</div>
+    <input type="text" id="avatar-prompt" placeholder="Avatar prompt (e.g. anime woman, cyberpunk)" style="padding:6px;width:100%;box-sizing:border-box">
+    <button id="gen-avatar-btn" class="small-btn">Generate Image</button>
+    <img id="avatar-preview" src="" style="max-width:100%;max-height:220px;display:none;margin-top:6px;border-radius:4px;border:1px solid var(--border)">
+    <input type="hidden" id="c-avatar">
+  `;
+  document.body.appendChild(box);
+})();
+
+$("gen-avatar-btn").onclick = async () => {
+  const prompt = $("avatar-prompt").value.trim();
+  if (!prompt) return alert("Please enter an avatar prompt first");
+  try {
+    const res = await api("/api/cloud/image", { method: "POST", body: JSON.stringify({ prompt }) });
+    let b64 = res.image || res.b64 || res.data || res.base64 || (typeof res === "string" ? res : null);
+    if (!b64) throw new Error("No image data returned by server");
+    if (b64.startsWith("data:")) b64 = b64.split(",")[1];
+    const img = $("avatar-preview");
+    img.src = "data:image/png;base64," + b64;
+    img.style.display = "block";
+    $("c-avatar").value = b64;
+  } catch (e) {
+    alert("Avatar generation failed: " + e.message);
+  }
 };
 
 $("save-lore-btn").onclick = async () => {
