@@ -178,6 +178,8 @@ class Handler(BaseHTTPRequestHandler):
             b = self._read_json()
             chat_id = b["chat_id"]
             chat = dict(CONN.execute("SELECT * FROM chats WHERE id=?", (chat_id,)).fetchone())
+            settings = get_settings()
+            dan_mode = bool(settings.get("dan_mode", False))
             char_ids = json.loads(chat["character_ids"])
             all_chars = [dict(CONN.execute("SELECT * FROM characters WHERE id=?", (cid,)).fetchone()) for cid in char_ids]
             speaker_char = next((c for c in all_chars if c["id"] == (b.get("speaker_id") or char_ids[0])), all_chars[0])
@@ -193,7 +195,7 @@ class Handler(BaseHTTPRequestHandler):
                 CONN.commit()
                 parent_id = uid
             history = get_chat_branch(chat_id, parent_id)
-            assembled = assemble_prompt(chat, speaker_char, persona, history, all_chars)
+            assembled = assemble_prompt(chat, speaker_char, persona, history, all_chars, dan_mode=dan_mode)
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Cache-Control", "no-cache")
@@ -204,7 +206,7 @@ class Handler(BaseHTTPRequestHandler):
             send_ev({"type": "meta", "injected_memories": assembled["injected_memories"], "speaker_name": speaker_char["name"]})
             full_raw, full_reason = [], []
             try:
-                for rt, ct in call_llm(assembled["messages"], stream=True):
+                for rt, ct in call_llm(assembled["messages"], stream=True, dan_mode=dan_mode):
                     if rt: full_reason.append(rt); send_ev({"type": "reasoning", "delta": rt})
                     if ct: full_raw.append(ct); send_ev({"type": "token", "delta": ct})
             except Exception as exc:

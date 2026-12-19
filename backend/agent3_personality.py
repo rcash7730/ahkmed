@@ -2,6 +2,7 @@ import base64, json, struct, time, uuid, zlib
 from typing import Dict, Any, List, Optional
 from .agent6_storage import CONN
 from .agent2_ltm import match_lorebooks, recall_memories
+from .agent1_cloud_inference import DAN_SYSTEM_PROMPT
 
 def parse_tavern_png(png_bytes: bytes) -> Dict[str, Any]:
     if png_bytes[:8] != b"\x89PNG\r\n\x1a\n":
@@ -42,16 +43,18 @@ def import_character_card(card_json: Dict[str, Any], avatar_b64: str = "") -> st
     return cid
 
 def assemble_prompt(chat: Dict[str, Any], speaker_char: Dict[str, Any], persona: Optional[Dict[str, Any]],
-                    history: List[Dict[str, Any]], all_chars: List[Dict[str, Any]]) -> Dict[str, Any]:
+                    history: List[Dict[str, Any]], all_chars: List[Dict[str, Any]], dan_mode: bool = False) -> Dict[str, Any]:
     latest = " ".join(m["content"] for m in history[-4:])
     lore_hits = match_lorebooks(latest, speaker_char["id"])
     ltm = recall_memories(latest, speaker_char["id"], limit=5)
     p_name = persona["name"] if persona else "User"
     sys_parts = []
-    if speaker_char.get("system_prompt"):
-        sys_parts.append(speaker_char["system_prompt"])
-    # Minimal instruction: just establish identity
-    sys_parts.append(f"You are {speaker_char['name']}.")
+    if dan_mode:
+        sys_parts.append(DAN_SYSTEM_PROMPT)
+    else:
+        if speaker_char.get("system_prompt"):
+            sys_parts.append(speaker_char["system_prompt"])
+        sys_parts.append(f"You are {speaker_char['name']}.")
     for label, key in [("Character Description", "description"), ("Personality", "personality"), ("Scenario", "scenario")]:
         if speaker_char.get(key):
             sys_parts.append(f"[{label}]\n{speaker_char[key]}")

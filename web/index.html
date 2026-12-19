@@ -10,6 +10,7 @@
 <body>
   <header>
     <strong>AHKMED AI</strong>
+    <span id="dan-mode-badge" style="margin-left:10px;padding:2px 8px;background:var(--accent);color:#fff;border-radius:99px;font-size:11px;display:none">DAN MODE</span>
     <nav id="tabs">
       <button data-tab="chat" class="active">Chat</button>
       <button data-tab="hub">Personalities</button>
@@ -137,6 +138,7 @@
           <label>Temperature <input id="s-temp" type="number" step="0.05" /></label>
           <label>DRY Multiplier <input id="s-dry" type="number" step="0.05" /></label>
           <label>TTS Mode <select id="s-tts"><option value="browser">Browser Speech</option><option value="cloud">Cloud TTS (/audio/speech)</option></select></label>
+          <label style="display:flex;align-items:center;gap:6px">DAN Mode <input type="checkbox" id="dan-mode-toggle" /></label>
         </div>
         <button class="btn" id="save-settings-btn">Save Settings</button>
       </div>

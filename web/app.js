@@ -154,11 +154,9 @@ $("ingest-btn").onclick = async () => {
 };
 
 function renderHub() {
-  // Collect all unique tags from characters
   const allTags = new Set();
   state.characters.forEach(c => (c.tags || []).forEach(t => allTags.add(t)));
   const tagArray = Array.from(allTags).sort();
-  // Render tag filters
   const tagFilterDiv = $("tag-filters");
   tagFilterDiv.innerHTML = tagArray.map(tag => `
     <button class="tag-filter-chip ${state.selectedTags.has(tag) ? 'active' : ''}" data-tag="${esc(tag)}" style="background:${state.selectedTags.has(tag) ? 'var(--accent)' : 'var(--card)'};color:${state.selectedTags.has(tag) ? '#fff' : 'var(--text)'};border:1px solid var(--border);padding:4px 10px;border-radius:99px;cursor:pointer;font-size:12px;">
@@ -174,23 +172,19 @@ function renderHub() {
     };
   });
 
-  // Filter characters by selected tags
   const filteredChars = state.characters.filter(c => {
     if (state.selectedTags.size === 0) return true;
     return (c.tags || []).some(t => state.selectedTags.has(t));
   });
 
-  // Render characters grid with delete buttons
   $("hub-grid").innerHTML = filteredChars.map(c => `<div class="card">
     <div style="display:flex;justify-content:space-between;align-items:center"><strong>${esc(c.name)}</strong><div><button class="small-btn" onclick="startWith('${c.id}')">Chat</button><button class="small-btn" style="background:#3a1a1a;color:#ff6b6b;border-color:#5a2a2a" onclick="deleteCharacter('${c.id}')">Delete</button></div></div>
     <div style="font-size:12px;color:var(--muted)">${esc(c.tagline || c.personality)}</div>
     <div>${(c.tags || []).map(t => `<span class="tag">${esc(t)}</span>`).join("")}</div>
   </div>`).join("");
 
-  // Render lorebooks with delete buttons
   $("lore-list").innerHTML = state.lorebooks.map(l => `<div style="font-size:12px;margin-top:6px;display:flex;justify-content:space-between;align-items:center"><span><b>${esc(l.title)}</b> [${esc(l.keywords)}]: ${esc(l.content)}</span><button class="small-btn" style="background:#3a1a1a;color:#ff6b6b;border-color:#5a2a2a" onclick="deleteLorebook('${l.id}')">Delete</button></div>`).join("");
 
-  // Render personas list with delete buttons and edit functionality
   const personaList = $("persona-list");
   personaList.innerHTML = state.personas.map(p => `<div style="display:flex;justify-content:space-between;align-items:center;padding:8px;background:var(--card);border:1px solid var(--border);border-radius:8px">
     <div>
@@ -203,7 +197,6 @@ function renderHub() {
     </div>
   </div>`).join("");
 
-  // Reset persona form
   $("p-name").value = "";
   $("p-bio").value = "";
   $("p-edit-id").value = "";
@@ -229,7 +222,6 @@ $("save-char-btn").onclick = async () => {
   await bootstrap();
 };
 
-// Avatar image generator for the Personalities tab
 (function injectAvatarGenerator() {
   if (document.getElementById("avatar-generator")) return;
   const box = document.createElement("div");
@@ -237,28 +229,28 @@ $("save-char-btn").onclick = async () => {
   box.style = "margin-top:16px;padding:12px;border:1px solid var(--border);background:var(--panel);border-radius:8px;display:flex;flex-direction:column;gap:8px;max-width:420px;";
   box.innerHTML = `
     <div style="font-weight:bold;font-size:14px">Generate Character Avatar</div>
-    <input type="text" id="avatar-prompt" placeholder="Avatar prompt (e.g. anime woman, cyberpunk)" style="padding:6px;width:100%;box-sizing:border-box">
-    <button id="gen-avatar-btn" class="small-btn">Generate Image</button>
-    <img id="avatar-preview" src="" style="max-width:100%;max-height:220px;display:none;margin-top:6px;border-radius:4px;border:1px solid var(--border)">
+    <input type="text" id="c-avatar-prompt" placeholder="Portrait prompt (e.g. anime woman, cyberpunk, fantasy elf)" style="padding:6px;width:100%;box-sizing:border-box">
+    <button id="gen-avatar-btn" class="small-btn">Generate Portrait</button>
+    <img id="c-avatar-preview" src="" style="max-width:100%;max-height:220px;display:none;margin-top:6px;border-radius:4px;border:1px solid var(--border)">
     <input type="hidden" id="c-avatar">
   `;
   document.body.appendChild(box);
 })();
 
 $("gen-avatar-btn").onclick = async () => {
-  const prompt = $("avatar-prompt").value.trim();
-  if (!prompt) return alert("Please enter an avatar prompt first");
+  const prompt = $("c-avatar-prompt").value.trim();
+  if (!prompt) return alert("Please enter a portrait prompt first");
   try {
     const res = await api("/api/cloud/image", { method: "POST", body: JSON.stringify({ prompt }) });
     let b64 = res.image || res.b64 || res.data || res.base64 || (typeof res === "string" ? res : null);
     if (!b64) throw new Error("No image data returned by server");
     if (b64.startsWith("data:")) b64 = b64.split(",")[1];
-    const img = $("avatar-preview");
+    const img = $("c-avatar-preview");
     img.src = "data:image/png;base64," + b64;
     img.style.display = "block";
     $("c-avatar").value = b64;
   } catch (e) {
-    alert("Avatar generation failed: " + e.message);
+    alert("Portrait generation failed: " + e.message);
   }
 };
 
@@ -296,13 +288,16 @@ function renderSettings() {
   $("s-temp").value = s.temperature ?? 0.75;
   $("s-dry").value = s.dry_multiplier ?? 0.8;
   $("s-tts").value = s.tts_mode || "browser";
+  $("dan-mode-toggle").checked = s.dan_mode || false;
+  $("dan-mode-badge").style.display = s.dan_mode ? "inline-block" : "none";
 }
 
 $("save-settings-btn").onclick = async () => {
   await api("/api/settings", { method: "POST", body: JSON.stringify({
     provider: $("s-provider").value, cloud_base_url: $("s-cloud-url").value, cloud_api_key: $("s-cloud-key").value,
     cloud_model: $("s-cloud-model").value, local_base_url: $("s-local-url").value, local_model: $("s-local-model").value,
-    temperature: parseFloat($("s-temp").value), dry_multiplier: parseFloat($("s-dry").value), tts_mode: $("s-tts").value
+    temperature: parseFloat($("s-temp").value), dry_multiplier: parseFloat($("s-dry").value), tts_mode: $("s-tts").value,
+    dan_mode: $("dan-mode-toggle").checked
   }) });
   $("s-cloud-key").value = "";
   await bootstrap();
@@ -345,7 +340,6 @@ $("mic-btn").onclick = () => {
   rec.start();
 };
 
-// Persona functions
 $("save-persona-btn").onclick = async () => {
   const id = $("p-edit-id").value || ("persona_" + Math.random().toString(36).substr(2, 8));
   await api("/api/personas", { method: "POST", body: JSON.stringify({ id, name: $("p-name").value, bio: $("p-bio").value }) });
