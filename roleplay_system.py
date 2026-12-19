@@ -21,4 +21,6 @@ class RoleplaySystem:
         self.story_context.append(context)
 
     def add_persistent_story_memory(self, memory: Dict):
-        self.persistent_story_memory
+        self.persistent_story_memory.append(memory)
+
+    def add_character_relationship(self, relationship: Dict
