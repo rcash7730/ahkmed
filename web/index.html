@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Ahkmed AI</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <header>
+    <strong>AHKMED AI</strong>
+    <nav id="tabs">
+      <button data-tab="chat" class="active">Chat</button>
+      <button data-tab="hub">Personalities</button>
+      <button data-tab="memory">Memory & KG</button>
+      <button data-tab="miniapps">Mini-Apps</button>
+      <button data-tab="cloud">Cloud & Settings</button>
+    </nav>
+  </header>
+  <main>
+    <section id="tab-chat" class="tab active">
+      <div class="chat-layout">
+        <aside class="sidebar">
+          <button class="btn" id="new-chat-btn">+ New Chat</button>
+          <label style="font-size:12px;color:var(--muted)">Characters (multi-select for Roleplay)
+            <select id="new-chat-chars" multiple size="3" style="width:100%;margin-top:4px"></select>
+          </label>
+          <label style="font-size:12px;color:var(--muted)">Persona
+            <select id="new-chat-persona" style="width:100%;margin-top:4px"></select>
+          </label>
+          <div style="font-size:12px;color:var(--muted);margin-top:6px">Chats</div>
+          <div id="chat-list" style="display:flex;flex-direction:column;gap:6px"></div>
+        </aside>
+        <div class="chat-main">
+          <div style="padding:8px 12px;border-bottom:1px solid var(--border);display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <span id="chat-title" style="font-weight:600">Select or start a chat</span>
+            <select id="speaker-select" style="font-size:12px;padding:4px 8px"></select>
+            <button class="small-btn" id="ingest-btn">Ingest to LTM</button>
+            <button class="small-btn" id="mobile-new-chat">+ Chat</button>
+          </div>
+          <div id="messages" class="messages"></div>
+          <div class="composer">
+            <button class="small-btn" id="mic-btn" title="Voice Input">Mic</button>
+            <textarea id="prompt-input" rows="2" style="flex:1" placeholder="Message Ahkmed..."></textarea>
+            <button class="btn" id="send-btn">Send</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-hub" class="tab">
+      <div class="card">
+        <strong>Import TavernPNG (.png) or Character Card (.json)</strong>
+        <input type="file" id="tavern-file" accept=".png,.json" />
+      </div>
+      <div class="card">
+        <strong>Create Character</strong>
+        <div class="grid">
+          <input id="c-name" placeholder="Name" />
+          <input id="c-tags" placeholder="Tags (comma-separated)" />
+          <input id="c-voice" placeholder="Voice ID (alloy, echo, onyx)" value="onyx" />
+        </div>
+        <textarea id="c-desc" rows="2" placeholder="Description & Personality"></textarea>
+        <textarea id="c-first" rows="2" placeholder="First Message"></textarea>
+        <button class="btn" id="save-char-btn">Save Character</button>
+      </div>
+      <div id="hub-grid" class="grid"></div>
+      <div class="card">
+        <strong>Lorebooks (World Info)</strong>
+        <div class="grid">
+          <input id="l-title" placeholder="Title" />
+          <input id="l-keys" placeholder="Trigger keywords (comma-separated)" />
+        </div>
+        <textarea id="l-content" rows="2" placeholder="Fact injected when keywords appear..."></textarea>
+        <button class="btn" id="save-lore-btn">Add Lorebook Entry</button>
+        <div id="lore-list"></div>
+      </div>
+    </section>
+
+    <section id="tab-memory" class="tab">
+      <div class="card">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <strong>Character:</strong>
+          <select id="mem-char"></select>
+          <input id="mem-query" placeholder="Test RAG memory search..." style="flex:1" />
+          <button class="btn" id="mem-search-btn">Search</button>
+        </div>
+        <div id="mem-recall-out" style="font-size:13px;color:var(--accent2)"></div>
+      </div>
+      <div class="card">
+        <strong>Character's Impression of You</strong>
+        <textarea id="imp-text" rows="3"></textarea>
+        <button class="btn" id="save-imp-btn">Update Impression</button>
+      </div>
+      <div class="grid">
+        <div class="card"><strong>Episodic Memories</strong><div id="mem-list"></div></div>
+        <div class="card"><strong>Knowledge Graph Triples</strong><div id="kg-list"></div></div>
+      </div>
+    </section>
+
+    <section id="tab-miniapps" class="tab">
+      <div id="miniapps-list" class="grid"></div>
+    </section>
+
+    <section id="tab-cloud" class="tab">
+      <div class="card">
+        <strong>Cloud & Local Inference Settings</strong>
+        <div class="grid">
+          <label>Provider <select id="s-provider"><option value="cloud">Cloud API</option><option value="local">Local (Ollama / llama.cpp)</option></select></label>
+          <label>Cloud Base URL <input id="s-cloud-url" /></label>
+          <label>Cloud API Key <input id="s-cloud-key" type="password" placeholder="Leave blank to keep saved key" /></label>
+          <label>Cloud Model <input id="s-cloud-model" /></label>
+          <label>Local Base URL <input id="s-local-url" /></label>
+          <label>Local Model <input id="s-local-model" /></label>
+          <label>Temperature <input id="s-temp" type="number" step="0.05" /></label>
+          <label>DRY Multiplier <input id="s-dry" type="number" step="0.05" /></label>
+          <label>TTS Mode <select id="s-tts"><option value="browser">Browser Speech</option><option value="cloud">Cloud TTS (/audio/speech)</option></select></label>
+        </div>
+        <button class="btn" id="save-settings-btn">Save Settings</button>
+      </div>
+      <div class="card">
+        <strong>Cloud Sync & Backup</strong>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn" id="export-sync-btn">Export Full Sync Bundle (.json)</button>
+          <input type="file" id="import-sync-file" accept=".json" />
+        </div>
+      </div>
+    </section>
+  </main>
+  <script src="/app.js"></script>
+</body>
+</html>

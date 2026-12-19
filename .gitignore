@@ -1,0 +1,5 @@
+ahkmed.db*
+__pycache__/
+*.pyc
+.env
+.aider*

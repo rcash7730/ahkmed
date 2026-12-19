@@ -1,0 +1,267 @@
+const state = { settings: {}, characters: [], personas: [], chats: [], lorebooks: [], mini_apps: [], currentChatId: null, messages: [] };
+const $ = (id) => document.getElementById(id);
+const esc = (s) => (s || "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
+  return r.json();
+}
+
+window.AhkmedSDK = {
+  memory: {
+    add: (text, character_id = "char_ahkmed") => api("/api/memory/add", { method: "POST", body: JSON.stringify({ text, character_id }) }),
+    search: (q, character_id = "char_ahkmed") => api(`/api/memory?character_id=${encodeURIComponent(character_id)}&q=${encodeURIComponent(q)}`),
+  },
+  characters: { list: () => state.characters },
+  tts: { speak: (text) => speakText(text) }
+};
+
+document.querySelectorAll("#tabs button").forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll("#tabs button, .tab").forEach(el => el.classList.remove("active"));
+    btn.classList.add("active");
+    $("tab-" + btn.dataset.tab).classList.add("active");
+    if (btn.dataset.tab === "memory") loadMemoryTab();
+  };
+});
+
+async function bootstrap() {
+  const data = await api("/api/bootstrap");
+  Object.assign(state, data);
+  renderSelectors();
+  renderHub();
+  renderMiniApps();
+  renderSettings();
+  if (!state.currentChatId && state.chats.length) selectChat(state.chats[0].id);
+  else if (!state.chats.length) await createChat();
+}
+
+function renderSelectors() {
+  $("new-chat-chars").innerHTML = state.characters.map(c => `<option value="${c.id}" ${c.id==="char_ahkmed"?"selected":""}>${esc(c.name)}</option>`).join("");
+  $("new-chat-persona").innerHTML = state.personas.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join("");
+  $("mem-char").innerHTML = state.characters.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join("");
+  $("chat-list").innerHTML = state.chats.map(c => `<button class="small-btn" style="text-align:left;padding:8px;${c.id===state.currentChatId?'border-color:var(--accent);color:#fff':''}" onclick="selectChat('${c.id}')">${esc(c.title)}</button>`).join("");
+}
+
+async function createChat() {
+  const charIds = Array.from($("new-chat-chars").selectedOptions).map(o => o.value);
+  const ids = charIds.length ? charIds : ["char_ahkmed"];
+  const title = ids.map(id => (state.characters.find(c => c.id === id) || {}).name || id).join(" + ");
+  const res = await api("/api/chats", { method: "POST", body: JSON.stringify({ title, character_ids: ids, persona_id: $("new-chat-persona").value }) });
+  state.currentChatId = res.id;
+  await bootstrap();
+  await selectChat(res.id);
+}
+
+window.selectChat = async (id) => {
+  state.currentChatId = id;
+  const chat = state.chats.find(c => c.id === id);
+  if (!chat) return;
+  $("chat-title").textContent = chat.title;
+  $("speaker-select").innerHTML = chat.character_ids.map(cid => {
+    const ch = state.characters.find(x => x.id === cid) || { id: cid, name: cid };
+    return `<option value="${ch.id}">Speak as: ${esc(ch.name)}</option>`;
+  }).join("");
+  const res = await api(`/api/chats/${id}/messages`);
+  state.messages = res.messages;
+  renderMessages();
+  renderSelectors();
+};
+
+function renderMessages() {
+  $("messages").innerHTML = state.messages.map((m, idx) => {
+    const memTag = m.injected_memories && m.injected_memories.length
+      ? `<details><summary>Memory Inspector (${m.injected_memories.length} recalled)</summary>${m.injected_memories.map(x => `<div>[${esc(x.source)}] ${esc(x.text)}</div>`).join("")}</details>` : "";
+    const reasonTag = m.reasoning ? `<details><summary>Reasoning</summary><div>${esc(m.reasoning)}</div></details>` : "";
+    const branchNav = m.siblings && m.siblings.length > 1
+      ? `<button onclick="switchBranch('${m.siblings[(m.sibling_index - 1 + m.siblings.length) % m.siblings.length]}')">&lt;</button><span>${m.sibling_index + 1}/${m.siblings.length}</span><button onclick="switchBranch('${m.siblings[(m.sibling_index + 1) % m.siblings.length]}')">&gt;</button>` : "";
+    return `<div class="msg ${m.role}">
+      <div class="msg-meta"><span>${esc(m.speaker_name || m.role)}</span><span>${m.sentiment && m.role==='assistant' ? esc(m.sentiment) : ''}</span></div>
+      ${memTag}${reasonTag}
+      <div>${esc(m.content)}</div>
+      <div class="msg-actions">
+        ${branchNav}
+        <button onclick="editMessage('${m.id}')">Edit</button>
+        ${m.role==='assistant' ? `<button onclick="regenFrom(${idx})">Regenerate</button><button onclick="speakText(state.messages[${idx}].content)">Speak</button>` : ''}
+      </div>
+    </div>`;
+  }).join("");
+  $("messages").scrollTop = $("messages").scrollHeight;
+}
+
+window.switchBranch = async (node_id) => {
+  const res = await api("/api/chats/switch-branch", { method: "POST", body: JSON.stringify({ chat_id: state.currentChatId, node_id }) });
+  state.messages = res.messages;
+  renderMessages();
+};
+
+window.editMessage = async (id) => {
+  const msg = state.messages.find(m => m.id === id);
+  const next = prompt("Edit message (creates branch):", msg.content);
+  if (next == null || next === msg.content) return;
+  const res = await api("/api/chats/edit-message", { method: "POST", body: JSON.stringify({ message_id: id, content: next }) });
+  state.messages = res.messages;
+  renderMessages();
+};
+
+window.regenFrom = async (idx) => {
+  const m = state.messages[idx];
+  await streamReply({ chat_id: state.currentChatId, parent_id: m.parent_id, speaker_id: $("speaker-select").value });
+};
+
+async function streamReply(payload) {
+  const box = $("messages");
+  const live = document.createElement("div");
+  live.className = "msg assistant";
+  live.innerHTML = `<div class="msg-meta"><span>${esc($("speaker-select").selectedOptions[0]?.textContent || "Assistant")}</span><span>streaming</span></div><div class="live-body">...</div>`;
+  box.appendChild(live);
+  box.scrollTop = box.scrollHeight;
+  const bodyEl = live.querySelector(".live-body");
+  let buf = "";
+  const resp = await fetch("/api/chat/stream", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+  const reader = resp.body.getReader();
+  const dec = new TextDecoder();
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    for (const line of dec.decode(value).split("\n")) {
+      if (!line.startsWith("data:")) continue;
+      const ev = JSON.parse(line.slice(5));
+      if (ev.type === "token") { buf += ev.delta; bodyEl.textContent = buf; box.scrollTop = box.scrollHeight; }
+      if (ev.type === "error") { bodyEl.textContent = "Error: " + ev.error; }
+      if (ev.type === "done") { await selectChat(state.currentChatId); }
+    }
+  }
+}
+
+$("send-btn").onclick = async () => {
+  const txt = $("prompt-input").value.trim();
+  if (!txt || !state.currentChatId) return;
+  $("prompt-input").value = "";
+  const uDiv = document.createElement("div");
+  uDiv.className = "msg user";
+  uDiv.textContent = txt;
+  $("messages").appendChild(uDiv);
+  await streamReply({ chat_id: state.currentChatId, user_text: txt, speaker_id: $("speaker-select").value });
+};
+
+$("new-chat-btn").onclick = createChat;
+$("mobile-new-chat").onclick = createChat;
+$("ingest-btn").onclick = async () => {
+  const res = await api("/api/memory/ingest", { method: "POST", body: JSON.stringify({ chat_id: state.currentChatId, character_id: $("speaker-select").value }) });
+  alert(`LTM Ingested: ${res.facts_added} facts, ${res.edges_added} graph triples`);
+};
+
+function renderHub() {
+  $("hub-grid").innerHTML = state.characters.map(c => `<div class="card">
+    <div style="display:flex;justify-content:space-between"><strong>${esc(c.name)}</strong><button class="small-btn" onclick="startWith('${c.id}')">Chat</button></div>
+    <div style="font-size:12px;color:var(--muted)">${esc(c.tagline || c.personality)}</div>
+    <div>${(c.tags || []).map(t => `<span class="tag">${esc(t)}</span>`).join("")}</div>
+  </div>`).join("");
+  $("lore-list").innerHTML = state.lorebooks.map(l => `<div style="font-size:12px;margin-top:6px"><b>${esc(l.title)}</b> [${esc(l.keywords)}]: ${esc(l.content)}</div>`).join("");
+}
+
+window.startWith = async (cid) => {
+  const ch = state.characters.find(c => c.id === cid);
+  const res = await api("/api/chats", { method: "POST", body: JSON.stringify({ title: ch.name, character_ids: [cid], persona_id: $("new-chat-persona").value }) });
+  document.querySelector('[data-tab="chat"]').click();
+  await bootstrap();
+  await selectChat(res.id);
+};
+
+$("tavern-file").onchange = async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  const r = new FileReader();
+  r.onload = async () => { await api("/api/characters/import-tavern", { method: "POST", body: JSON.stringify({ base64: r.result }) }); await bootstrap(); alert("Imported character!"); };
+  r.readAsDataURL(f);
+};
+
+$("save-char-btn").onclick = async () => {
+  await api("/api/characters", { method: "POST", body: JSON.stringify({ name: $("c-name").value, tags: $("c-tags").value.split(",").map(s=>s.trim()).filter(Boolean), voice_id: $("c-voice").value, description: $("c-desc").value, first_message: $("c-first").value }) });
+  await bootstrap();
+};
+
+$("save-lore-btn").onclick = async () => {
+  await api("/api/lorebooks", { method: "POST", body: JSON.stringify({ title: $("l-title").value, keywords: $("l-keys").value, content: $("l-content").value }) });
+  await bootstrap();
+};
+
+async function loadMemoryTab() {
+  const cid = $("mem-char").value;
+  const q = $("mem-query").value;
+  const data = await api(`/api/memory?character_id=${encodeURIComponent(cid)}&q=${encodeURIComponent(q)}`);
+  $("imp-text").value = data.impression?.summary || "";
+  $("mem-list").innerHTML = data.memories.map(m => `<div style="font-size:12px;display:flex;justify-content:space-between;gap:6px;padding:4px 0;border-bottom:1px solid var(--border)"><span>${esc(m.text)}</span><button class="small-btn" onclick="delMem('${m.id}')">x</button></div>`).join("");
+  $("kg-list").innerHTML = data.kg_edges.map(e => `<div style="font-size:12px;display:flex;justify-content:space-between;gap:6px;padding:4px 0;border-bottom:1px solid var(--border)"><span>${esc(e.subject)} → <b>${esc(e.relation)}</b> → ${esc(e.object)}</span><button class="small-btn" onclick="delMem('${e.id}')">x</button></div>`).join("");
+  $("mem-recall-out").textContent = data.recall ? ("Recall hits: " + data.recall.facts.map(f => `[${f.source}:${f.score}] ${f.text}`).join(" | ")) : "";
+}
+window.delMem = async (id) => { await fetch("/api/memory/" + id, { method: "DELETE" }); loadMemoryTab(); };
+$("mem-char").onchange = loadMemoryTab;
+$("mem-search-btn").onclick = loadMemoryTab;
+$("save-imp-btn").onclick = async () => { await api("/api/memory/impression", { method: "POST", body: JSON.stringify({ character_id: $("mem-char").value, summary: $("imp-text").value }) }); alert("Impression updated!"); };
+
+function renderMiniApps() {
+  $("miniapps-list").innerHTML = state.mini_apps.map(m => `<div class="card"><strong>${esc(m.name)}</strong><div style="font-size:12px;color:var(--muted)">${esc(m.description)}</div><div>${m.html_code}</div></div>`).join("");
+}
+
+function renderSettings() {
+  const s = state.settings;
+  $("s-provider").value = s.provider || "cloud";
+  $("s-cloud-url").value = s.cloud_base_url || "";
+  $("s-cloud-key").placeholder = s.cloud_api_key_masked ? `Saved (${s.cloud_api_key_masked})` : "Paste API key...";
+  $("s-cloud-model").value = s.cloud_model || "";
+  $("s-local-url").value = s.local_base_url || "";
+  $("s-local-model").value = s.local_model || "";
+  $("s-temp").value = s.temperature ?? 0.75;
+  $("s-dry").value = s.dry_multiplier ?? 0.8;
+  $("s-tts").value = s.tts_mode || "browser";
+}
+
+$("save-settings-btn").onclick = async () => {
+  await api("/api/settings", { method: "POST", body: JSON.stringify({
+    provider: $("s-provider").value, cloud_base_url: $("s-cloud-url").value, cloud_api_key: $("s-cloud-key").value,
+    cloud_model: $("s-cloud-model").value, local_base_url: $("s-local-url").value, local_model: $("s-local-model").value,
+    temperature: parseFloat($("s-temp").value), dry_multiplier: parseFloat($("s-dry").value), tts_mode: $("s-tts").value
+  }) });
+  $("s-cloud-key").value = "";
+  await bootstrap();
+  alert("Settings saved!");
+};
+
+$("export-sync-btn").onclick = async () => {
+  const b = await api("/api/cloud/sync/export");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(b, null, 2)], { type: "application/json" }));
+  a.download = "ahkmed-cloud-sync.json";
+  a.click();
+};
+$("import-sync-file").onchange = async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  const text = await f.text();
+  await api("/api/cloud/sync/import", { method: "POST", body: text });
+  await bootstrap();
+  alert("Cloud bundle restored!");
+};
+
+async function speakText(text) {
+  const clean = (text || "").replace(/\*[^*]+\*/g, "").trim();
+  if (!clean) return;
+  if (state.settings.tts_mode === "cloud") {
+    const r = await fetch("/api/tts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: clean }) });
+    const url = URL.createObjectURL(await r.blob());
+    new Audio(url).play();
+  } else if ("speechSynthesis" in window) {
+    speechSynthesis.cancel();
+    speechSynthesis.speak(new SpeechSynthesisUtterance(clean));
+  }
+}
+
+$("mic-btn").onclick = () => {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) return alert("SpeechRecognition not supported in this browser; type or use FUTO Voice Input on Pixel 7.");
+  const rec = new SR();
+  rec.onresult = (e) => { $("prompt-input").value += (e.results[0][0].transcript + " "); };
+  rec.start();
+};
+
+bootstrap();
