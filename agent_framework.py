@@ -27,7 +27,4 @@ class AgentFramework:
             'project_assistant': ProjectAssistant,
             'general_task_agent': GeneralTaskAgent
         }
-        self.selected_agent = None
-
-    def select_agent(self, agent_name: str):
-        if agent
+        self
