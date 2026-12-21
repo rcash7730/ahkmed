@@ -10,7 +10,7 @@ from contextlib import contextmanager
 
 log = logging.getLogger(__name__)
 DB_PATH = os.environ.get("AHKMED_DB", os.path.join(os.path.dirname(os.path.dirname(__file__)), "ahkmed.db"))
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 _local = threading.local()
 _init_lock = threading.RLock()
 
@@ -228,6 +228,49 @@ def _migrate(conn):
                 END
             """)
             conn.execute("PRAGMA user_version=3")
+        version = 3
+    if version < 4:
+        with transaction(conn, immediate=True):
+            conn.execute("""
+                CREATE TABLE agent_permissions (
+                    principal TEXT NOT NULL,
+                    capability TEXT NOT NULL,
+                    granted_at REAL NOT NULL,
+                    granted_by TEXT NOT NULL DEFAULT 'system',
+                    PRIMARY KEY (principal, capability)
+                )
+            """)
+            conn.execute("""
+                CREATE TABLE agent_approvals (
+                    id TEXT PRIMARY KEY,
+                    principal TEXT NOT NULL,
+                    capability TEXT NOT NULL,
+                    created_at REAL NOT NULL,
+                    expires_at REAL NOT NULL
+                )
+            """)
+            conn.execute("""
+                CREATE INDEX idx_agent_approvals_principal_capability
+                ON agent_approvals(principal, capability, expires_at)
+            """)
+            conn.execute("""
+                CREATE TABLE agent_tool_audit (
+                    id TEXT PRIMARY KEY,
+                    principal TEXT NOT NULL,
+                    tool_name TEXT NOT NULL,
+                    capability TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    started_at REAL NOT NULL,
+                    finished_at REAL,
+                    error TEXT
+                )
+            """)
+            conn.execute("""
+                INSERT OR IGNORE INTO agent_permissions(principal, capability, granted_at, granted_by)
+                VALUES ('user', 'knowledge.search', ?, 'migration-default'),
+                       ('user', 'memory.read', ?, 'migration-default')
+            """, (time.time(), time.time()))
+            conn.execute("PRAGMA user_version=4")
 
 
 def init_db():

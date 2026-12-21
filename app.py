@@ -6,6 +6,7 @@ from backend.agent1_cloud_inference import call_llm, export_cloud_bundle, import
 from backend.agent2_ltm import add_memory, recall_memories, ingest_conversation
 from backend.agent3_personality import parse_tavern_png, import_character_card, assemble_prompt
 from backend.agent4_voice_translate import detect_sentiment, translate_text, synthesize_cloud_tts
+from backend.agent_framework import AgentRequest, build_default_framework
 
 WEB_DIR = os.path.join(os.path.dirname(__file__), "web")
 MIME = {".html": "text/html", ".js": "application/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png"}
@@ -188,6 +189,41 @@ class Handler(BaseHTTPRequestHandler):
             CONN.execute("UPDATE chats SET active_leaf_id=? WHERE id=?", (nid, old["chat_id"]))
             CONN.commit()
             return self._json(200, {"id": nid, "messages": get_chat_branch(old["chat_id"], nid)})
+        if path == "/api/agents/run":
+            settings = get_settings()
+            if not settings.get("agent_framework_enabled", False):
+                return self._json(403, {"error": "Agent framework is disabled. Enable it in local settings first."})
+            b = self._read_json()
+            request_text = b.get("text")
+            if not isinstance(request_text, str) or not request_text.strip():
+                return self._json(400, {"error": "A non-empty text field is required."})
+            if len(request_text) > 12000:
+                return self._json(413, {"error": "Agent request exceeds 12,000 characters."})
+            try:
+                orchestrator, _, _ = build_default_framework(
+                    library_root=settings.get("document_library_root"),
+                    enable_python=False,
+                )
+                result = orchestrator.handle(AgentRequest(
+                    text=request_text,
+                    principal="user",
+                    conversation_id=b.get("conversation_id"),
+                    preferred_agent=b.get("agent"),
+                ))
+                output = result.output
+                if isinstance(output, (str, list, dict, int, float, bool)) or output is None:
+                    safe_output = output
+                else:
+                    safe_output = str(output)
+                return self._json(200, {
+                    "agent": result.agent,
+                    "route_reason": result.route_reason,
+                    "output": safe_output,
+                })
+            except ValueError as exc:
+                return self._json(400, {"error": str(exc)})
+            except Exception:
+                return self._json(500, {"error": "Agent execution failed. Check the server log."})
         if path == "/api/chat/stream":
             b = self._read_json()
             chat_id = b["chat_id"]

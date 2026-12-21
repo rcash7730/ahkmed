@@ -244,7 +244,7 @@ class StorageTests(unittest.TestCase):
 
     def test_document_schema_and_fts5_insert_update_delete_and_cascade(self):
         conn = storage.connection()
-        self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 3)
+        self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], storage.SCHEMA_VERSION)
         doc_id = conn.execute(
             """INSERT INTO documents(source_path, display_name, file_type, created_at, updated_at)
                VALUES(?,?,?,?,?)""",
@@ -293,13 +293,27 @@ class StorageTests(unittest.TestCase):
         storage.init_db()
         storage.init_db()
         conn = storage.connection()
-        self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 3)
+        self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], storage.SCHEMA_VERSION)
         self.assertEqual(conn.execute(
             "SELECT value FROM settings WHERE key='b1_marker'"
         ).fetchone()[0], "preserve-me")
         self.assertEqual(conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0], 0)
         self.assertEqual(conn.execute("PRAGMA integrity_check").fetchone()[0], "ok")
         self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+    def test_agent_permission_migration_creates_tables_and_defaults(self):
+        conn = storage.connection()
+        self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 4)
+        tables = {row[0] for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        )}
+        self.assertTrue({"agent_permissions", "agent_approvals", "agent_tool_audit"}.issubset(tables))
+        grants = {(r["principal"], r["capability"]) for r in conn.execute(
+            "SELECT principal,capability FROM agent_permissions"
+        )}
+        self.assertIn(("user", "knowledge.search"), grants)
+        self.assertIn(("user", "memory.read"), grants)
+        self.assertEqual(conn.execute("PRAGMA integrity_check").fetchone()[0], "ok")
 
     def test_nested_transaction_with_independent_connection(self):
         conn = storage.connection()
