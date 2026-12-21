@@ -1,4 +1,4 @@
-import json, os, threading, time, uuid, base64
+import json, os, threading, time, uuid, base64, sqlite3
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 from backend.agent6_storage import CONN, init_db, get_settings, save_settings, close_connection
@@ -264,7 +264,13 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/cloud/image":
             return self._json(200, generate_cloud_image(self._read_json()["prompt"]))
         if path == "/api/cloud/sync/import":
-            return self._json(200, {"imported": import_cloud_bundle(self._read_json())})
+            try:
+                result = import_cloud_bundle(self._read_json())
+                return self._json(200, {"imported": result})
+            except (ValueError, sqlite3.IntegrityError) as exc:
+                return self._json(400, {"error": str(exc)})
+            except Exception:
+                return self._json(500, {"error": "Cloud restore failed; no partial changes were committed."})
         return self._json(404, {"error": "Not found"})
 
     def do_DELETE(self):
