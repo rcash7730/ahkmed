@@ -76,25 +76,22 @@ class OrchestratorTests(unittest.TestCase):
 
 
 class SandboxTests(unittest.TestCase):
-    def test_basic_python_executes_in_subprocess(self):
+    def test_execution_fails_closed_until_os_isolation_exists(self):
         result = PythonSandbox().run("print(sum(range(5)))")
-        self.assertTrue(result.ok, result.stderr or result.error)
-        self.assertEqual(result.stdout.strip(), "10")
-
-    def test_disallowed_import_and_file_access_are_rejected(self):
-        sandbox = PythonSandbox()
-        self.assertFalse(sandbox.run("import os").ok)
-        self.assertFalse(sandbox.run("open('secret.txt')").ok)
-
-    def test_allowlisted_import_works(self):
-        result = PythonSandbox().run("import math\nprint(math.sqrt(81))")
-        self.assertTrue(result.ok, result.stderr or result.error)
-        self.assertEqual(result.stdout.strip(), "9.0")
-
-    def test_timeout_and_output_are_bounded(self):
-        result = PythonSandbox(timeout_seconds=1).run("while True:\n    pass")
         self.assertFalse(result.ok)
-        self.assertTrue(result.error)
+        self.assertIn("disabled", result.error.lower())
+        self.assertIn("OS-level", result.error)
+
+    def test_all_code_is_rejected_including_imports_and_file_access(self):
+        sandbox = PythonSandbox()
+        for code in ("import os", "open('secret.txt')", "import math"):
+            with self.subTest(code=code):
+                self.assertFalse(sandbox.run(code).ok)
+
+    def test_empty_and_oversized_inputs_are_rejected(self):
+        sandbox = PythonSandbox()
+        self.assertIn("non-empty", sandbox.run(" ").error)
+        self.assertIn("20,000", sandbox.run("x" * 20001).error)
 
 
 if __name__ == "__main__":
