@@ -242,5 +242,85 @@ class StorageTests(unittest.TestCase):
             check.close()
 
 
+    def test_document_schema_and_fts5_insert_update_delete_and_cascade(self):
+        conn = storage.connection()
+        self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 3)
+        doc_id = conn.execute(
+            """INSERT INTO documents(source_path, display_name, file_type, created_at, updated_at)
+               VALUES(?,?,?,?,?)""",
+            ("/library/manual.pdf", "Manual", "pdf", 1.0, 1.0),
+        ).lastrowid
+        chunk_id = conn.execute(
+            """INSERT INTO document_chunks(document_id, chunk_index, page_number, content, char_count, created_at)
+               VALUES(?,?,?,?,?,?)""",
+            (doc_id, 0, 4, "Hydraulic pressure relief valve", 32, 1.0),
+        ).lastrowid
+        conn.commit()
+        found = conn.execute(
+            """SELECT c.id, c.page_number, c.content
+               FROM document_chunks_fts f
+               JOIN document_chunks c ON c.id=f.rowid
+               WHERE document_chunks_fts MATCH ?""",
+            ("hydraulic pressure",),
+        ).fetchone()
+        self.assertIsNotNone(found)
+        self.assertEqual(found["id"], chunk_id)
+        self.assertEqual(found["page_number"], 4)
+
+        conn.execute("UPDATE document_chunks SET content=? WHERE id=?",
+                     ("Cooling system inspection procedure", chunk_id))
+        conn.commit()
+        self.assertEqual(conn.execute(
+            "SELECT COUNT(*) FROM document_chunks_fts WHERE document_chunks_fts MATCH 'hydraulic'"
+        ).fetchone()[0], 0)
+        self.assertEqual(conn.execute(
+            "SELECT COUNT(*) FROM document_chunks_fts WHERE document_chunks_fts MATCH 'cooling'"
+        ).fetchone()[0], 1)
+
+        conn.execute("DELETE FROM documents WHERE id=?", (doc_id,))
+        conn.commit()
+        self.assertEqual(conn.execute(
+            "SELECT COUNT(*) FROM document_chunks WHERE document_id=?", (doc_id,)
+        ).fetchone()[0], 0)
+        self.assertEqual(conn.execute(
+            "SELECT COUNT(*) FROM document_chunks_fts WHERE document_chunks_fts MATCH 'cooling'"
+        ).fetchone()[0], 0)
+
+    def test_document_migration_is_idempotent_and_preserves_existing_rows(self):
+        conn = storage.connection()
+        conn.execute("INSERT INTO settings(key,value) VALUES('b1_marker','preserve-me')")
+        conn.commit()
+        storage.init_db()
+        storage.init_db()
+        conn = storage.connection()
+        self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 3)
+        self.assertEqual(conn.execute(
+            "SELECT value FROM settings WHERE key='b1_marker'"
+        ).fetchone()[0], "preserve-me")
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0], 0)
+        self.assertEqual(conn.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+        self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+    def test_nested_transaction_with_independent_connection(self):
+        conn = storage.connection()
+        # A read transaction on one connection must not make a second
+        # connection's transaction look nested (WAL permits the second writer).
+        with storage.transaction(conn):
+            conn.execute("SELECT COUNT(*) FROM settings").fetchone()
+            other = storage.get_conn()
+            try:
+                with self.assertRaises(ValueError):
+                    with storage.transaction(other, immediate=True):
+                        other.execute(
+                            "INSERT INTO settings(key,value) VALUES('inner_independent','2')"
+                        )
+                        raise ValueError("rollback independent connection")
+            finally:
+                other.close()
+        self.assertIsNone(conn.execute(
+            "SELECT 1 FROM settings WHERE key='inner_independent'"
+        ).fetchone())
+
+
 if __name__ == "__main__":
     unittest.main()
