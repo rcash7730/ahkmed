@@ -120,6 +120,34 @@ class _ConnectionProxy:
 
 CONN = _ConnectionProxy()
 
+REQUIRED_COLUMNS = {
+    "settings": {"key", "value"},
+    "personas": {"id", "name", "bio", "is_default", "created_at"},
+    "characters": {"id", "name", "tagline", "description", "personality", "scenario", "first_message",
+                   "example_dialogue", "system_prompt", "post_history", "tags", "voice_id", "voice_rate",
+                   "avatar_b64", "is_hub", "created_at"},
+    "lorebooks": {"id", "character_id", "title", "keywords", "content", "enabled"},
+    "chats": {"id", "title", "character_ids", "persona_id", "active_leaf_id", "auto_translate",
+              "user_lang", "model_lang", "created_at"},
+    "messages": {"id", "chat_id", "parent_id", "role", "speaker_id", "speaker_name", "content",
+                 "reasoning", "sentiment", "injected_memories", "created_at"},
+    "memories": {"id", "character_id", "chat_id", "text", "importance", "embedding", "created_at"},
+    "kg_edges": {"id", "character_id", "subject", "relation", "object", "confidence", "created_at"},
+    "impressions": {"character_id", "summary", "updated_at"},
+    "mini_apps": {"id", "name", "description", "html_code", "enabled"},
+}
+
+def validate_schema(conn):
+    """Fail closed if an existing table is missing columns expected by this app."""
+    for table, required in REQUIRED_COLUMNS.items():
+        actual = {row["name"] for row in conn.execute(f'PRAGMA table_info("{table}")')}
+        missing = required - actual
+        if missing:
+            raise RuntimeError(
+                f"Database table {table!r} is missing required columns: {', '.join(sorted(missing))}. "
+                "No automatic destructive repair was attempted."
+            )
+
 def _migrate(conn):
     version = conn.execute("PRAGMA user_version").fetchone()[0]
     if version > SCHEMA_VERSION:
@@ -129,6 +157,7 @@ def _migrate(conn):
         # CREATE IF NOT EXISTS upgrades without dropping or rewriting user records.
         conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA_SQL + "\nPRAGMA user_version=1;\nCOMMIT;")
         version = 1
+    validate_schema(conn)
     if version < 2:
         with transaction(conn, immediate=True):
             conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_chat_created ON messages(chat_id, created_at)")
