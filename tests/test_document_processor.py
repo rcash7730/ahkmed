@@ -55,6 +55,22 @@ class DocumentProcessorTests(unittest.TestCase):
         self.assertEqual(self.processor.search_document("turbine bearing"), [])
         self.assertEqual(len(self.processor.search_document("coolant circulation")), 1)
 
+    def test_chunk_overlap_never_exceeds_configured_limit(self):
+        processor = DocumentProcessor({
+            "library_root": str(self.root),
+            "chunk_size": 300,
+            "chunk_overlap": 120,
+        })
+        source = self.root / "long.txt"
+        source.write_text(("hydraulic pressure relief valve inspection " * 40), encoding="utf-8")
+        result = processor.index_document(str(source))
+        self.assertEqual(result["status"], "indexed")
+        rows = storage.connection().execute(
+            "SELECT content FROM document_chunks ORDER BY chunk_index"
+        ).fetchall()
+        self.assertGreater(len(rows), 1)
+        self.assertTrue(all(len(row["content"]) <= 300 for row in rows))
+
     def test_markdown_headings_are_preserved_as_section_metadata(self):
         source = self.root / "guide.md"
         source.write_text("# Overview\n\nIntro text.\n\n## Maintenance\n\nInspect the filter monthly.", encoding="utf-8")
