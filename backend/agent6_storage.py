@@ -153,9 +153,16 @@ def _migrate(conn):
     if version > SCHEMA_VERSION:
         raise RuntimeError(f"Database schema {version} is newer than supported version {SCHEMA_VERSION}")
     if version < 1:
-        # Legacy/unversioned databases already contain some or all of these tables.
-        # CREATE IF NOT EXISTS upgrades without dropping or rewriting user records.
-        conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA_SQL + "\nPRAGMA user_version=1;\nCOMMIT;")
+        # Keep table creation, schema validation, and version stamping atomic.
+        # If an existing table is malformed, roll back any newly created tables.
+        conn.executescript("BEGIN IMMEDIATE;\\n" + SCHEMA_SQL)
+        try:
+            validate_schema(conn)
+            conn.execute("PRAGMA user_version=1")
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            raise
         version = 1
     validate_schema(conn)
     if version < 2:
