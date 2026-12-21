@@ -47,7 +47,7 @@ class AgentRouteIntegrationTests(unittest.TestCase):
         status, data = self.post({"text": "hello"})
         self.assertEqual(status, 403)
         storage.save_settings({"agent_framework_enabled": True})
-        with patch("backend.agent_framework.factory.call_llm", return_value=("", "agent reply")):
+        with patch("backend.agent1_cloud_inference.call_llm", return_value=("", "agent reply")):
             status, data = self.post({"text": "hello"})
         self.assertEqual(status, 200)
         self.assertEqual(data["agent"], "general")
