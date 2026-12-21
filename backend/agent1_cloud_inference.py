@@ -33,20 +33,26 @@ You are Ahkmed, not the API provider."""
 def split_reasoning(text: str) -> Tuple[str, str]:
     if not text:
         return "", ""
-    reasons = re.findall(r"(.*?)", text, flags=re.DOTALL)
-    clean = re.sub(r".*?", "", text, flags=re.DOTALL).strip()
+
+    reasons = re.findall(r"<think>(.*?)</think>", text, flags=re.DOTALL | re.IGNORECASE)
+    clean = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL | re.IGNORECASE).strip()
+
     return "\n\n".join(r.strip() for r in reasons if r.strip()), clean
 
-def _endpoint_and_headers(settings: Dict[str, Any]):
-    is_cloud = settings.get("provider", "cloud") == "cloud"
+def _endpoint_and_headers(settings: Dict[str, Any], force_provider: str = None):
+    provider = force_provider or settings.get("provider", "cloud")
+    is_cloud = provider == "cloud"
     base = (settings["cloud_base_url"] if is_cloud else settings["local_base_url"]).rstrip("/")
     model = settings["cloud_model"] if is_cloud else settings["local_model"]
     headers = {"Content-Type": "application/json"}
     if is_cloud and settings.get("cloud_api_key"):
         headers["Authorization"] = "Bearer " + settings["cloud_api_key"].strip()
-        headers["HTTP-Referer"] = "https://github.com/rcash7730/ahkmed"
-        headers["X-Title"] = "Ahkmed AI"
-    return base + "/chat/completions", model, headers, is_cloud
+        if "api.cloudflare.com" in base:
+            headers["cf-aig-gateway-id"] = "default"
+        else:
+            headers["HTTP-Referer"] = "https://github.com/rcash7730/ahkmed"
+            headers["X-Title"] = "Ahkmed AI"
+    return base + "/chat/completions", model, headers, is_cloud, provider
 
 def _safety_refusal(data: Dict[str, Any]) -> str:
     if not isinstance(data, dict):
@@ -183,3 +189,140 @@ def call_llm(messages: List[Dict[str, str]], stream: bool = False, dan_mode: boo
                     break
 
     return gen()
+
+def export_cloud_bundle():
+    data = {
+        "settings": get_settings(),
+        "characters": [dict(r) for r in CONN.execute("SELECT * FROM characters").fetchall()],
+        "personas": [dict(r) for r in CONN.execute("SELECT * FROM personas").fetchall()],
+        "chats": [dict(r) for r in CONN.execute("SELECT * FROM chats").fetchall()],
+        "messages": [dict(r) for r in CONN.execute("SELECT * FROM messages").fetchall()],
+        "lorebooks": [dict(r) for r in CONN.execute("SELECT * FROM lorebooks").fetchall()],
+        "mini_apps": [dict(r) for r in CONN.execute("SELECT * FROM mini_apps").fetchall()],
+        "memories": [dict(r) for r in CONN.execute("SELECT * FROM memories").fetchall()],
+        "kg_edges": [dict(r) for r in CONN.execute("SELECT * FROM kg_edges").fetchall()],
+        "impressions": [dict(r) for r in CONN.execute("SELECT * FROM impressions").fetchall()],
+    }
+    return data
+
+
+def import_cloud_bundle(data):
+    allowed_tables = {
+        "characters", "personas", "chats", "messages",
+        "lorebooks", "mini_apps", "memories", "kg_edges", "impressions",
+    }
+
+    if not isinstance(data, dict):
+        raise ValueError("Cloud bundle must be a JSON object.")
+
+    allowed_keys = allowed_tables | {"settings"}
+    unexpected = set(data) - allowed_keys
+    if unexpected:
+        raise ValueError("Unexpected bundle fields: " + ", ".join(sorted(unexpected)))
+
+    settings = data.get("settings")
+    if not isinstance(settings, dict):
+        raise ValueError("Cloud bundle must contain a settings object.")
+
+    prepared = {}
+
+    # Validate the entire bundle before changing any database records.
+    for table in allowed_tables:
+        if table not in data:
+            continue
+
+        rows = data[table]
+        if not isinstance(rows, list):
+            raise ValueError(f"Invalid data for table: {table}")
+
+        schema_columns = {
+            row["name"]
+            for row in CONN.execute(f'PRAGMA table_info("{table}")').fetchall()
+        }
+
+        validated_rows = []
+        for index, row in enumerate(rows):
+            if not isinstance(row, dict) or not row:
+                raise ValueError(f"Invalid row {index} in {table}.")
+
+            columns = list(row)
+            if any(not isinstance(column, str) or column not in schema_columns
+                   for column in columns):
+                raise ValueError(f"Invalid column in row {index} of {table}.")
+
+            validated_rows.append(row)
+
+        prepared[table] = validated_rows
+
+    # Confirm settings can be serialized before starting the restore.
+    try:
+        serialized_settings = {
+            key: json.dumps(value) for key, value in settings.items()
+            if isinstance(key, str) and key
+        }
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Invalid settings in cloud bundle.") from exc
+
+    if len(serialized_settings) != len(settings):
+        raise ValueError("Settings keys must be non-empty strings.")
+
+    try:
+        # All deletes and inserts succeed together, or are rolled back.
+        with CONN:
+            CONN.execute("DELETE FROM settings")
+            for key, value in serialized_settings.items():
+                CONN.execute(
+                    "INSERT INTO settings(key, value) VALUES(?, ?)",
+                    (key, value),
+                )
+
+            for table, rows in prepared.items():
+                CONN.execute(f'DELETE FROM "{table}"')
+
+                for row in rows:
+                    columns = list(row)
+                    quoted_columns = ", ".join(
+                        '"' + column.replace('"', '""') + '"'
+                        for column in columns
+                    )
+                    placeholders = ", ".join("?" for _ in columns)
+
+                    CONN.execute(
+                        f'INSERT INTO "{table}" ({quoted_columns}) '
+                        f'VALUES ({placeholders})',
+                        [row[column] for column in columns],
+                    )
+
+    except Exception:
+        CONN.rollback()
+        raise
+
+    return {"imported": True, "tables": sorted(prepared)}
+
+def generate_cloud_image(prompt: str):
+    settings = get_settings()
+    is_cloud = settings.get("provider", "cloud") == "cloud"
+    if not is_cloud or not settings.get("cloud_api_key"):
+        raise RuntimeError("Image generation requires Cloud API key.")
+    base = settings["cloud_base_url"].rstrip("/")
+    url = base + "/images/generations"
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer " + settings["cloud_api_key"].strip(),
+    }
+    payload = {"model": settings.get("cloud_image_model", "dall-e-3"), "prompt": prompt}
+    req = urllib.request.Request(
+        url, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST"
+    )
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        result = json.loads(resp.read().decode("utf-8"))
+    if isinstance(result, dict):
+        for key in ("data", "image", "b64", "base64"):
+            val = result.get(key)
+            if isinstance(val, dict) and "b64_json" in val:
+                return {"image": "data:image/png;base64," + val["b64_json"]}
+            if isinstance(val, str) and val.startswith("data:"):
+                return {"image": val}
+            if isinstance(val, str) and "base64" in val:
+                return {"image": "data:image/png;base64," + val}
+    return {"image": ""}

@@ -117,21 +117,63 @@ async function streamReply(payload) {
   live.innerHTML = `<div class="msg-meta"><span>${esc($("speaker-select").selectedOptions[0]?.textContent || "Assistant")}</span><span>streaming</span></div><div class="live-body">...</div>`;
   box.appendChild(live);
   box.scrollTop = box.scrollHeight;
+
   const bodyEl = live.querySelector(".live-body");
   let buf = "";
-  const resp = await fetch("/api/chat/stream", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-  const reader = resp.body.getReader();
-  const dec = new TextDecoder();
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    for (const line of dec.decode(value).split("\n")) {
-      if (!line.startsWith("data:")) continue;
-      const ev = JSON.parse(line.slice(5));
-      if (ev.type === "token") { buf += ev.delta; bodyEl.textContent = buf; box.scrollTop = box.scrollHeight; }
-      if (ev.type === "error") { bodyEl.textContent = "Error: " + ev.error; }
-      if (ev.type === "done") { await selectChat(state.currentChatId); }
+  let pending = "";
+
+  try {
+    const resp = await fetch("/api/chat/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
+    if (!resp.body) throw new Error("Streaming response body unavailable");
+
+    const reader = resp.body.getReader();
+    const dec = new TextDecoder();
+
+    async function processEvent(raw) {
+      const lines = raw.split(/\r?\n/);
+      for (const line of lines) {
+        if (!line.startsWith("data:")) continue;
+        const data = line.slice(5).trim();
+        if (!data) continue;
+
+        const ev = JSON.parse(data);
+
+        if (ev.type === "token") {
+          buf += ev.delta || "";
+          bodyEl.textContent = buf;
+          box.scrollTop = box.scrollHeight;
+        } else if (ev.type === "error") {
+          throw new Error(ev.error || "Unknown streaming error");
+        } else if (ev.type === "done") {
+          await selectChat(state.currentChatId);
+        }
+      }
     }
+
+    while (true) {
+      const { done, value } = await reader.read();
+      pending += dec.decode(value || new Uint8Array(), { stream: !done });
+
+      const events = pending.split(/\r?\n\r?\n/);
+      pending = events.pop() || "";
+
+      for (const event of events) {
+        if (event.trim()) await processEvent(event);
+      }
+
+      if (done) break;
+    }
+
+    if (pending.trim()) await processEvent(pending);
+
+  } catch (err) {
+    bodyEl.textContent = "Error: " + err.message;
   }
 }
 
