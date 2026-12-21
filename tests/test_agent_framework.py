@@ -76,6 +76,32 @@ class RegistryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "object"):
             registry.execute("add", principal="user", arguments=["not", "an object"])
 
+    def test_tool_execution_is_audited_on_success_and_failure(self):
+        tmp = tempfile.TemporaryDirectory()
+        old_path = storage.DB_PATH
+        storage.close_connection()
+        storage.DB_PATH = os.path.join(tmp.name, "audit.db")
+        storage.init_db()
+        try:
+            permissions = PermissionManager()
+            permissions.grant("user", "math.calculate")
+            registry = ToolRegistry(permissions)
+            registry.register(ToolSpec("ok", lambda: 7, "math.calculate"))
+            registry.register(ToolSpec("bad", lambda: (_ for _ in ()).throw(RuntimeError("failed")), "math.calculate"))
+            self.assertEqual(registry.execute("ok", principal="user"), 7)
+            with self.assertRaisesRegex(RuntimeError, "failed"):
+                registry.execute("bad", principal="user")
+            rows = storage.connection().execute(
+                "SELECT tool_name,status,error FROM agent_tool_audit ORDER BY tool_name"
+            ).fetchall()
+            self.assertEqual([(r["tool_name"], r["status"]) for r in rows],
+                             [("bad", "error"), ("ok", "success")])
+            self.assertIn("failed", rows[0]["error"])
+        finally:
+            storage.close_connection()
+            storage.DB_PATH = old_path
+            tmp.cleanup()
+
     def test_duplicate_and_unknown_tools_rejected(self):
         registry = ToolRegistry(PermissionManager())
         spec = ToolSpec("noop", lambda: None, "noop")
