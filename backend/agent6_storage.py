@@ -155,7 +155,7 @@ def _migrate(conn):
     if version < 1:
         # Keep table creation, schema validation, and version stamping atomic.
         # If an existing table is malformed, roll back any newly created tables.
-        conn.executescript("BEGIN IMMEDIATE;\\n" + SCHEMA_SQL)
+        conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA_SQL)
         try:
             validate_schema(conn)
             conn.execute("PRAGMA user_version=1")
