@@ -114,10 +114,11 @@ class ToolRegistry:
         self._validate_arguments(spec, args)
         self.permissions.require(principal, spec.capability, approval_required=spec.approval_required)
         started = time.time()
+        monotonic_started = time.monotonic()
         audit_id = uuid.uuid4().hex
         try:
             result = spec.handler(**args)
-            if time.monotonic() - started > spec.timeout_seconds:
+            if time.monotonic() - monotonic_started > spec.timeout_seconds:
                 raise TimeoutError(f"Tool {name!r} exceeded its {spec.timeout_seconds}s budget")
         except Exception as exc:
             self._audit(audit_id, principal, spec, "error", started, time.time(), exc)
