@@ -158,7 +158,7 @@ class SandboxTests(unittest.TestCase):
         result = PythonSandbox().run("print(sum(range(5)))")
         self.assertFalse(result.ok)
         self.assertIn("disabled", result.error.lower())
-        self.assertIn("OS-level", result.error)
+        self.assertIn("nsjail", result.error.lower())
 
     def test_all_code_is_rejected_including_imports_and_file_access(self):
         sandbox = PythonSandbox()
