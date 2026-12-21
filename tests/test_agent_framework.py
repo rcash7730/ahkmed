@@ -49,6 +49,18 @@ class PermissionTests(unittest.TestCase):
 
 
 class RegistryTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.old_db_path = storage.DB_PATH
+        storage.close_connection()
+        storage.DB_PATH = os.path.join(self.tmp.name, "registry-tests.db")
+        storage.init_db()
+
+    def tearDown(self):
+        storage.close_connection()
+        storage.DB_PATH = self.old_db_path
+        self.tmp.cleanup()
+
     def test_register_execute_and_permission_check(self):
         permissions = PermissionManager()
         registry = ToolRegistry(permissions)
