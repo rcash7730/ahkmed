@@ -46,11 +46,29 @@ class RegistryTests(unittest.TestCase):
     def test_register_execute_and_permission_check(self):
         permissions = PermissionManager()
         registry = ToolRegistry(permissions)
-        registry.register(ToolSpec("sum", lambda values: sum(values), "math.calculate"))
+        registry.register(ToolSpec("sum", lambda values: sum(values), "math.calculate", argument_schema={"properties": {"values": {"type": "array"}}, "required": ["values"], "additionalProperties": False}))
         with self.assertRaises(PermissionDenied):
             registry.execute("sum", principal="user", arguments={"values": [1, 2]})
         permissions.grant("user", "math.calculate")
         self.assertEqual(registry.execute("sum", principal="user", arguments={"values": [1, 2]}), 3)
+
+    def test_argument_schema_rejects_missing_extra_and_wrong_types(self):
+        permissions = PermissionManager()
+        permissions.grant("user", "math.calculate")
+        registry = ToolRegistry(permissions)
+        registry.register(ToolSpec(
+            "add", lambda left, right: left + right, "math.calculate",
+            argument_schema={"properties": {"left": {"type": "integer"}, "right": {"type": "integer"}},
+                             "required": ["left", "right"], "additionalProperties": False},
+        ))
+        with self.assertRaisesRegex(ValueError, "Missing required"):
+            registry.execute("add", principal="user", arguments={"left": 1})
+        with self.assertRaisesRegex(ValueError, "Unexpected"):
+            registry.execute("add", principal="user", arguments={"left": 1, "right": 2, "admin": True})
+        with self.assertRaisesRegex(ValueError, "must be integer"):
+            registry.execute("add", principal="user", arguments={"left": True, "right": 2})
+        with self.assertRaisesRegex(ValueError, "object"):
+            registry.execute("add", principal="user", arguments=["not", "an object"])
 
     def test_duplicate_and_unknown_tools_rejected(self):
         registry = ToolRegistry(PermissionManager())
