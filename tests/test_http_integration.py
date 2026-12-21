@@ -14,6 +14,7 @@ from urllib.request import Request, urlopen
 from unittest.mock import patch
 
 from backend import agent6_storage as storage
+from backend import agent2_ltm
 import app as app_module
 
 
@@ -92,9 +93,10 @@ class HTTPIntegrationTests(unittest.TestCase):
         self.assertEqual(status, 200)  # Existing app behavior: unknown assets fall back to index.
         self.assertTrue(body)
 
-        status, data, _ = self.json_request("GET", "/api/no-such-route")
+        status, body, content_type = self.request("GET", "/api/no-such-route")
         self.assertEqual(status, 200)  # Existing GET fallback serves index.html for non-API paths.
-        self.assertTrue(data == {} or isinstance(data, dict))
+        self.assertIn("text/html", content_type)
+        self.assertTrue(body)
 
     def test_post_crud_and_utility_routes(self):
         status, data, _ = self.json_request("POST", "/api/settings", {"temperature": 0.42})
@@ -199,6 +201,27 @@ class HTTPIntegrationTests(unittest.TestCase):
         self.assertIsNotNone(storage.connection().execute(
             "SELECT 1 FROM characters WHERE id='keep-character'"
         ).fetchone())
+
+    def test_ingestion_model_failure_and_malformed_json_fall_back_safely(self):
+        storage.save_settings({"provider": "cloud", "cloud_api_key": "test-key"})
+        transcript = "User: I prefer isolated temporary databases."
+        with patch.object(agent2_ltm, "call_llm", side_effect=RuntimeError("offline")):
+            result = agent2_ltm.ingest_conversation("chat-x", "char_ahkmed", transcript)
+        self.assertGreaterEqual(result["facts_added"], 1)
+
+        with patch.object(agent2_ltm, "call_llm", return_value=(None, "not valid JSON")):
+            result = agent2_ltm.ingest_conversation("chat-y", "char_ahkmed", transcript)
+        self.assertGreaterEqual(result["facts_added"], 1)
+
+    def test_ingestion_database_write_failure_propagates_and_worker_cleans_up(self):
+        storage.save_settings({"provider": "cloud", "cloud_api_key": "test-key"})
+        with patch.object(agent2_ltm, "call_llm", side_effect=RuntimeError("offline")):
+            with patch.object(agent2_ltm, "add_memory", side_effect=RuntimeError("disk write failed")):
+                with self.assertRaisesRegex(RuntimeError, "disk write failed"):
+                    app_module.ingest_background(
+                        "chat-x", "char_ahkmed", "User: I prefer a reliable test."
+                    )
+        self.assertIsNone(getattr(storage._local, "connection", None))
 
     def test_background_ingestion_failure_releases_connection(self):
         # The background wrapper must close its thread-local connection even when
