@@ -5,6 +5,7 @@ import os
 import sqlite3
 import threading
 import time
+import weakref
 from contextlib import contextmanager
 
 log = logging.getLogger(__name__)
@@ -61,6 +62,7 @@ def connection():
         conn = get_conn()
         _local.connection = conn
         _local.transaction_depth = 0
+        weakref.finalize(threading.current_thread(), conn.close)
     return conn
 
 def close_connection():
@@ -85,17 +87,18 @@ def transaction(conn=None, immediate=False):
         _local.transaction_depth = depth + 1
     try:
         yield conn
-        if depth:
-            conn.execute(f"RELEASE SAVEPOINT {savepoint}")
-        else:
-            conn.commit()
-    except Exception:
+    except BaseException:
         if depth:
             conn.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
             conn.execute(f"RELEASE SAVEPOINT {savepoint}")
         else:
             conn.rollback()
         raise
+    else:
+        if depth:
+            conn.execute(f"RELEASE SAVEPOINT {savepoint}")
+        else:
+            conn.commit()
     finally:
         if is_local:
             _local.transaction_depth = depth
@@ -179,7 +182,7 @@ def seed_defaults():
             conn.executemany("""INSERT INTO characters(id,name,tagline,description,personality,scenario,first_message,
                 example_dialogue,system_prompt,post_history,tags,voice_id,voice_rate,avatar_b64,is_hub,created_at)
                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", chars)
-            conn.execute("INSERT INTO impressions(character_id,summary,updated_at) VALUES(?,?,?)",
+            conn.execute("INSERT INTO impressions(character_id,summary,updated_at) VALUES(?,?,?) ON CONFLICT(character_id) DO NOTHING",
                          ("char_ahkmed", "Curious, hands-on builder who appreciates direct technical precision and creative depth.", now))
         if conn.execute("SELECT COUNT(*) FROM lorebooks").fetchone()[0] == 0:
             conn.execute("INSERT INTO lorebooks(id,character_id,title,keywords,content,enabled) VALUES(?,?,?,?,?,?)",
