@@ -43,7 +43,13 @@ def recall_memories(query: str, character_id: Optional[str] = None, limit: int =
     q_words = set(re.findall(r"[a-z0-9_']+", (query or "").lower()))
     scored = []
     for m in CONN.execute("SELECT * FROM memories WHERE character_id IS NULL OR character_id=?", (character_id,)).fetchall():
-        try:\n            stored_embedding = json.loads(m["embedding"])\n            if not isinstance(stored_embedding, list) or not all(isinstance(v, (int, float)) for v in stored_embedding):\n                continue\n        except (json.JSONDecodeError, TypeError, ValueError):\n            continue\n        sim = cosine(qvec, stored_embedding)
+        try:
+            stored_embedding = json.loads(m["embedding"])
+            if not isinstance(stored_embedding, list) or not all(isinstance(v, (int, float)) for v in stored_embedding):
+                continue
+        except (json.JSONDecodeError, TypeError, ValueError):
+            continue
+        sim = cosine(qvec, stored_embedding)
         if sim > 0.12:
             scored.append({"id": m["id"], "text": m["text"], "score": round(sim * m["importance"], 3), "source": "rag"})
     for e in CONN.execute("SELECT * FROM kg_edges WHERE character_id IS NULL OR character_id=?", (character_id,)).fetchall():
@@ -77,7 +83,9 @@ def ingest_conversation(chat_id: str, character_id: str, transcript: str) -> Dic
                         added_edges.append(add_kg_edge(str(tr[0]), str(tr[1]), str(tr[2]), character_id))
                 imp = (parsed.get("impression") or "").strip()
                 if imp:
-                    with transaction(immediate=True) as conn:\n                        conn.execute("INSERT INTO impressions(character_id, summary, updated_at) VALUES(?,?,?) ON CONFLICT(character_id) DO UPDATE SET summary=excluded.summary, updated_at=excluded.updated_at",\n                                     (character_id, imp, time.time()))
+                    with transaction(immediate=True) as conn:
+                        conn.execute("INSERT INTO impressions(character_id, summary, updated_at) VALUES(?,?,?) ON CONFLICT(character_id) DO UPDATE SET summary=excluded.summary, updated_at=excluded.updated_at",
+                                     (character_id, imp, time.time()))
                     new_imp = imp
                 return {"facts_added": len(added_facts), "edges_added": len(added_edges), "impression": new_imp}
         except Exception:
