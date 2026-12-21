@@ -137,6 +137,7 @@ def init_db():
         finally:
             conn.close()
         seed_defaults()
+        close_connection()
 
 def get_settings():
     out = dict(DEFAULT_SETTINGS)
