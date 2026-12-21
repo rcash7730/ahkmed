@@ -139,13 +139,12 @@ class SQLitePermissionManager:
 
     def require(self, principal, capability, *, approval_required=False):
         import time
-        import uuid
+        from backend.agent6_storage import transaction
         conn = self._connection()
         now = time.time()
-        # BEGIN IMMEDIATE serializes competing consumers so a single approval
-        # cannot authorize two concurrent tool executions.
-        conn.execute("BEGIN IMMEDIATE")
-        try:
+        # BEGIN IMMEDIATE serializes competing consumers. The storage helper
+        # uses a savepoint when the caller already owns a transaction.
+        with transaction(conn, immediate=True):
             if not conn.execute(
                 "SELECT 1 FROM agent_permissions WHERE principal=? AND capability=?",
                 (principal, capability),
@@ -161,7 +160,3 @@ class SQLitePermissionManager:
                 if row is None:
                     raise PermissionDenied(f"Explicit, unexpired approval required for {capability!r}")
                 conn.execute("DELETE FROM agent_approvals WHERE id=?", (row["id"],))
-            conn.commit()
-        except BaseException:
-            conn.rollback()
-            raise
