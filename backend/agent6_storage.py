@@ -95,10 +95,18 @@ def transaction(conn=None, immediate=False):
             conn.rollback()
         raise
     else:
-        if depth:
-            conn.execute(f"RELEASE SAVEPOINT {savepoint}")
-        else:
-            conn.commit()
+        try:
+            if depth:
+                conn.execute(f"RELEASE SAVEPOINT {savepoint}")
+            else:
+                conn.commit()
+        except BaseException:
+            if depth:
+                conn.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
+                conn.execute(f"RELEASE SAVEPOINT {savepoint}")
+            else:
+                conn.rollback()
+            raise
     finally:
         if is_local:
             _local.transaction_depth = depth
