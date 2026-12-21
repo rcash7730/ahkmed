@@ -65,6 +65,7 @@ class PythonSandbox:
             "--rlimit_fsize", "1048576",
             "--rlimit_nofile", "32",
             "--disable_proc",
+            "--clone_newnet",
             "--iface_no_lo",
             "--tmpfsmount", "/tmp",
             "--cwd", "/tmp",

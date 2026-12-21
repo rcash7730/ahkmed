@@ -6,7 +6,7 @@ from .registry import ToolRegistry, ToolSpec
 from .sandbox import PythonSandbox
 
 
-def build_default_framework(*, library_root=None, enable_python=False):
+def build_default_framework(*, library_root=None, enable_python=False, python_rootfs=None, nsjail_path=None):
     """Build agents using persistent grants; Python remains fail-closed."""
     from backend.agent1_cloud_inference import call_llm
     from backend.agent2_ltm import recall_memories
@@ -38,12 +38,17 @@ def build_default_framework(*, library_root=None, enable_python=False):
     )
     registry = ToolRegistry(permissions)
     if enable_python:
-        sandbox = PythonSandbox()
+        import os
+        # Missing configuration intentionally leaves execution fail-closed.
+        sandbox = PythonSandbox(
+            rootfs=python_rootfs or os.environ.get("AHKMED_PYTHON_ROOTFS"),
+            nsjail_path=nsjail_path or os.environ.get("AHKMED_NSJAIL_PATH"),
+        )
         registry.register(ToolSpec(
             name="python.execute",
             handler=lambda code: sandbox.run(code).__dict__,
             capability="python.execute",
-            description="Python execution is fail-closed until OS isolation is configured",
+            description="Python execution requires a verified read-only rootfs and nsjail isolation",
             approval_required=True,
             timeout_seconds=5,
             argument_schema={"properties": {"code": {"type": "string", "maxLength": 20000}},

@@ -176,11 +176,29 @@ class SandboxTests(unittest.TestCase):
         command = sandbox._build_command("print('safe')")
         self.assertIn("--chroot", command)
         self.assertIn("--disable_proc", command)
+        self.assertIn("--clone_newnet", command)
         self.assertIn("--iface_no_lo", command)
+        self.assertEqual(command[command.index("--user") + 1], "65534")
+        self.assertEqual(command[command.index("--group") + 1], "65534")
         self.assertIn("--tmpfsmount", command)
         self.assertIn("--rlimit_as", command)
         self.assertNotIn("--bindmount", command)
         self.assertEqual(command[-4:], ["-I", "-S", "-c", "print('safe')"])
+
+    def test_configuration_rejects_missing_rootfs_and_bad_binary(self):
+        with tempfile.TemporaryDirectory() as rootfs:
+            result = PythonSandbox(rootfs=rootfs, nsjail_path="/missing/nsjail").run("print(1)")
+            self.assertFalse(result.ok)
+            self.assertIn("nsjail", result.error.lower())
+
+    def test_worker_has_no_host_environment_or_bind_mount_arguments(self):
+        sandbox = PythonSandbox(rootfs="/srv/ahkmed-python-rootfs", nsjail_path="/usr/bin/nsjail")
+        command = sandbox._build_command("print('probe')")
+        self.assertNotIn("--bindmount", command)
+        self.assertNotIn("--env", command)
+        self.assertNotIn("--pass_fd", command)
+        self.assertIn("--chroot", command)
+        self.assertEqual(command[command.index("--chroot") + 1], "/srv/ahkmed-python-rootfs")
 
     def test_empty_and_oversized_inputs_are_rejected(self):
         sandbox = PythonSandbox()
