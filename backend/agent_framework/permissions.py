@@ -137,6 +137,23 @@ class SQLitePermissionManager:
         ).fetchone():
             raise PermissionDenied(f"Explicit, unexpired approval required for {capability!r}")
 
+    def pending_approvals(self, principal=None):
+        import time
+        conn = self._connection()
+        now = time.time()
+        conn.execute("DELETE FROM agent_approvals WHERE expires_at<=?", (now,))
+        if principal is None:
+            rows = conn.execute(
+                "SELECT id,principal,capability,created_at,expires_at FROM agent_approvals WHERE expires_at>? ORDER BY created_at",
+                (now,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT id,principal,capability,created_at,expires_at FROM agent_approvals WHERE principal=? AND expires_at>? ORDER BY created_at",
+                (principal, now),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def require(self, principal, capability, *, approval_required=False):
         import time
         from backend.agent6_storage import transaction
