@@ -206,6 +206,89 @@ class SandboxTests(unittest.TestCase):
         self.assertIn("20,000", sandbox.run("x" * 20001).error)
 
 
+@unittest.skipUnless(
+    os.environ.get("AHKMED_RUN_SANDBOX_INTEGRATION") == "1"
+    and os.environ.get("AHKMED_PYTHON_ROOTFS")
+    and os.environ.get("AHKMED_NSJAIL_PATH"),
+    "requires manually provisioned nsjail rootfs; set AHKMED_RUN_SANDBOX_INTEGRATION=1",
+)
+class SandboxIntegrationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.sandbox = PythonSandbox(
+            rootfs=os.environ["AHKMED_PYTHON_ROOTFS"],
+            nsjail_path=os.environ["AHKMED_NSJAIL_PATH"],
+            timeout_seconds=2,
+            output_limit=2048,
+        )
+        error = cls.sandbox._configuration_error()
+        if error:
+            raise unittest.SkipTest(error)
+
+    def test_runs_simple_python_inside_worker(self):
+        result = self.sandbox.run("print(6 * 7)")
+        self.assertTrue(result.ok, result.error or result.stderr)
+        self.assertEqual(result.stdout.strip(), "42")
+
+    def test_host_file_is_not_visible_inside_chroot(self):
+        with tempfile.NamedTemporaryFile(mode="w", delete=False) as handle:
+            handle.write("AHKMED_HOST_SECRET_SENTINEL")
+            host_path = handle.name
+        try:
+            code = (
+                "try:\n"
+                " open(" + repr(host_path) + ").read()\n"
+                " print('HOST_FILE_VISIBLE')\n"
+                "except OSError:\n"
+                " print('HOST_FILE_BLOCKED')\n"
+            )
+            result = self.sandbox.run(code)
+            self.assertTrue(result.ok, result.error or result.stderr)
+            self.assertEqual(result.stdout.strip(), "HOST_FILE_BLOCKED")
+            self.assertNotIn("AHKMED_HOST_SECRET_SENTINEL", result.stdout)
+        finally:
+            os.unlink(host_path)
+
+    def test_loopback_network_is_unavailable(self):
+        import socket
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        port = listener.getsockname()[1]
+        try:
+            code = (
+                "import socket\n"
+                "s=socket.socket(); s.settimeout(1)\n"
+                "try:\n"
+                " s.connect(('127.0.0.1', " + str(port) + ")); print('NETWORK_REACHED')\n"
+                "except OSError:\n print('NETWORK_BLOCKED')\n"
+            )
+            result = self.sandbox.run(code)
+            self.assertTrue(result.ok, result.error or result.stderr)
+            self.assertEqual(result.stdout.strip(), "NETWORK_BLOCKED")
+        finally:
+            listener.close()
+
+    def test_wall_clock_timeout_kills_infinite_loop(self):
+        result = self.sandbox.run("while True: pass")
+        self.assertFalse(result.ok)
+        self.assertIn("timed out", result.error.lower())
+
+    def test_output_limit_stops_noisy_worker(self):
+        result = self.sandbox.run("print('X' * 100000)")
+        self.assertFalse(result.ok)
+        self.assertIn("output", result.error.lower())
+
+    def test_tmp_is_writable_inside_worker(self):
+        result = self.sandbox.run(
+            "from pathlib import Path\n"
+            "p=Path('/tmp/ahkmed-worker-test'); p.write_text('ok')\n"
+            "print(p.read_text())"
+        )
+        self.assertTrue(result.ok, result.error or result.stderr)
+        self.assertEqual(result.stdout.strip(), "ok")
+
+
 class PersistentPermissionTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

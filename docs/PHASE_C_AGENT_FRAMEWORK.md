@@ -19,3 +19,12 @@ Tool handlers are synchronous. The registry's duration budget is checked after r
 ## Integration strategy
 
 The framework is deliberately additive. Existing chat, document indexing, FTS5, memory, and cloud inference paths remain unchanged. The next integration step should adapt existing document retrieval and memory recall functions as agents, then route selected requests through the orchestrator behind a feature flag.
+
+
+## Host provisioning and adversarial verification
+
+Review \`scripts/provision_python_sandbox.sh\` before running it as root. It installs nsjail only from configured APT repositories, installs debootstrap, creates a minimal Debian Bookworm rootfs, mounts it read-only at \`/srv/ahkmed-python-rootfs\`, and persists that bind mount in \`/etc/fstab\`. It refuses to overwrite a non-empty existing rootfs. It changes host packages, mount configuration, and boot-time mount configuration.
+
+Set \`AHKMED_NSJAIL_PATH\` and \`AHKMED_PYTHON_ROOTFS\` in the Ahkmed service environment. The integration suite is skipped unless explicitly enabled with \`AHKMED_RUN_SANDBOX_INTEGRATION=1\`; it tests basic execution, host-file invisibility, loopback network isolation, wall-clock termination, output caps, and temporary filesystem behavior. Run it as the same service identity with the same kernel namespace permissions as the application. A passing unit suite alone does not establish OS isolation.
+
+Keep \`python.execute\` ungranted and the worker unavailable to untrusted callers until the host integration suite and additional deployment-specific escape testing pass. If the host kernel or nsjail build cannot establish the requested namespaces, the worker must remain disabled.
