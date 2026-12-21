@@ -75,13 +75,14 @@ def close_connection():
 def transaction(conn=None, immediate=False):
     """Atomic transaction; nested callers use savepoints."""
     conn = conn or connection()
-    depth = getattr(_local, "transaction_depth", 0) if conn is connection() else 0
+    is_local = getattr(_local, "connection", None) is conn
+    depth = getattr(_local, "transaction_depth", 0) if is_local else 0
     savepoint = f"ahkmed_sp_{depth}"
     if depth:
         conn.execute(f"SAVEPOINT {savepoint}")
     else:
         conn.execute("BEGIN IMMEDIATE" if immediate else "BEGIN")
-    if conn is connection():
+    if is_local:
         _local.transaction_depth = depth + 1
     try:
         yield conn
@@ -97,7 +98,7 @@ def transaction(conn=None, immediate=False):
             conn.rollback()
         raise
     finally:
-        if conn is connection():
+        if is_local:
             _local.transaction_depth = depth
 
 class _ConnectionProxy:
