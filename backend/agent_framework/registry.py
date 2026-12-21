@@ -97,24 +97,26 @@ class ToolRegistry:
         if self._connection is None:
             return
         conn = self._connection()
-        conn.execute(
-            """INSERT INTO agent_tool_audit(id,principal,tool_name,capability,status,started_at,finished_at,error)
-               VALUES(?,?,?,?,?,?,?,?)""",
-            (audit_id, principal, spec.name, spec.capability, status, started, finished,
-             (str(error)[:1000] if error else None)),
-        )
-        conn.commit()
+        from backend.agent6_storage import transaction
+        with transaction(conn, immediate=True):
+            conn.execute(
+                """INSERT INTO agent_tool_audit(id,principal,tool_name,capability,status,started_at,finished_at,error)
+                   VALUES(?,?,?,?,?,?,?,?)""",
+                (audit_id, principal, spec.name, spec.capability, status, started, finished,
+                 (str(error)[:1000] if error else None)),
+            )
 
     def execute(self, name: str, *, principal: str, arguments: dict | None = None):
         spec = self._tools.get(name)
         if spec is None:
             raise KeyError(f"Unknown tool: {name}")
-        self._validate_arguments(spec, arguments or {})
+        args = {} if arguments is None else arguments
+        self._validate_arguments(spec, args)
         self.permissions.require(principal, spec.capability, approval_required=spec.approval_required)
         started = time.time()
         audit_id = uuid.uuid4().hex
         try:
-            result = spec.handler(**(arguments or {}))
+            result = spec.handler(**args)
             if time.monotonic() - started > spec.timeout_seconds:
                 raise TimeoutError(f"Tool {name!r} exceeded its {spec.timeout_seconds}s budget")
         except Exception as exc:
