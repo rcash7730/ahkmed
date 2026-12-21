@@ -123,7 +123,7 @@ class StorageTests(unittest.TestCase):
             self.assertEqual(restored[table], bundle[table], table)
         self.assertEqual(restored["settings"]["custom_setting"], {"preserve": True})
         self.assertNotIn("cloud_api_key", bundle["settings"])
-        self.assertEqual(restored["settings"]["cloud_api_key"], "secret-test-value")
+        self.assertEqual(storage.get_settings()["cloud_api_key"], "secret-test-value")
 
     def test_cloud_restore_partial_bundle_leaves_omitted_tables_untouched(self):
         with storage.transaction(immediate=True) as conn:
