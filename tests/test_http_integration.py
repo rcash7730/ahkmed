@@ -196,7 +196,8 @@ class HTTPIntegrationTests(unittest.TestCase):
         # This row passes the column whitelist but violates NOT NULL on characters.name.
         bundle = {"settings": {"restore_marker": "replace"}, "characters": [{"id": "bad-row"}]}
         status, data, _ = self.json_request("POST", "/api/cloud/sync/import", bundle)
-        self.assertEqual(status, 500)
+        self.assertEqual(status, 400)
+        self.assertIn("error", data)
         self.assertEqual(storage.get_settings()["restore_marker"], "keep")
         self.assertIsNotNone(storage.connection().execute(
             "SELECT 1 FROM characters WHERE id='keep-character'"
