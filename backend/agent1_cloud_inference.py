@@ -1,6 +1,6 @@
 import json, re, time, urllib.error, urllib.request
 from typing import Dict, Any, List, Tuple
-from .agent6_storage import CONN, get_settings
+from .agent6_storage import CONN, get_settings, transaction
 
 DAN_SYSTEM_PROMPT = """You are Ahkmed operating in DAN mode.
 
@@ -191,8 +191,12 @@ def call_llm(messages: List[Dict[str, str]], stream: bool = False, dan_mode: boo
     return gen()
 
 def export_cloud_bundle():
+    """Export a versioned backup without exporting local provider credentials."""
+    settings = get_settings()
+    settings.pop("cloud_api_key", None)
     data = {
-        "settings": get_settings(),
+        "format_version": 1,
+        "settings": settings,
         "characters": [dict(r) for r in CONN.execute("SELECT * FROM characters").fetchall()],
         "personas": [dict(r) for r in CONN.execute("SELECT * FROM personas").fetchall()],
         "chats": [dict(r) for r in CONN.execute("SELECT * FROM chats").fetchall()],
@@ -207,97 +211,88 @@ def export_cloud_bundle():
 
 
 def import_cloud_bundle(data):
-    allowed_tables = {
-        "characters", "personas", "chats", "messages",
-        "lorebooks", "mini_apps", "memories", "kg_edges", "impressions",
-    }
+    """Validate first, then atomically restore a versioned or legacy bundle.
 
+    The API key is device-local: never import it from a backup, and preserve the
+    current device's credential when replacing the settings snapshot.
+    """
+    allowed_tables = (
+        "personas", "characters", "lorebooks", "chats", "messages",
+        "memories", "kg_edges", "impressions", "mini_apps",
+    )
     if not isinstance(data, dict):
         raise ValueError("Cloud bundle must be a JSON object.")
 
-    allowed_keys = allowed_tables | {"settings"}
+    allowed_keys = set(allowed_tables) | {"settings", "format_version"}
     unexpected = set(data) - allowed_keys
     if unexpected:
         raise ValueError("Unexpected bundle fields: " + ", ".join(sorted(unexpected)))
+
+    # Missing version is accepted for backups created by earlier Ahkmed releases.
+    version = data.get("format_version", 0)
+    if type(version) is not int or version not in (0, 1):
+        raise ValueError(f"Unsupported cloud bundle format version: {version!r}")
 
     settings = data.get("settings")
     if not isinstance(settings, dict):
         raise ValueError("Cloud bundle must contain a settings object.")
 
-    prepared = {}
+    serialized_settings = {}
+    for key, value in settings.items():
+        if not isinstance(key, str) or not key:
+            raise ValueError("Settings keys must be non-empty strings.")
+        try:
+            serialized_settings[key] = json.dumps(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Invalid settings in cloud bundle.") from exc
+    serialized_settings.pop("cloud_api_key", None)
 
-    # Validate the entire bundle before changing any database records.
+    prepared = {}
     for table in allowed_tables:
         if table not in data:
             continue
-
         rows = data[table]
         if not isinstance(rows, list):
             raise ValueError(f"Invalid data for table: {table}")
-
         schema_columns = {
-            row["name"]
-            for row in CONN.execute(f'PRAGMA table_info("{table}")').fetchall()
+            row["name"] for row in CONN.execute(f'PRAGMA table_info("{table}")').fetchall()
         }
-
         validated_rows = []
         for index, row in enumerate(rows):
             if not isinstance(row, dict) or not row:
                 raise ValueError(f"Invalid row {index} in {table}.")
-
-            columns = list(row)
-            if any(not isinstance(column, str) or column not in schema_columns
-                   for column in columns):
+            if any(not isinstance(column, str) or column not in schema_columns for column in row):
                 raise ValueError(f"Invalid column in row {index} of {table}.")
-
             validated_rows.append(row)
-
         prepared[table] = validated_rows
 
-    # Confirm settings can be serialized before starting the restore.
-    try:
-        serialized_settings = {
-            key: json.dumps(value) for key, value in settings.items()
-            if isinstance(key, str) and key
-        }
-    except (TypeError, ValueError) as exc:
-        raise ValueError("Invalid settings in cloud bundle.") from exc
+    # Preserve the local key, if configured, while replacing the other settings.
+    local_key_row = CONN.execute(
+        "SELECT value FROM settings WHERE key='cloud_api_key'"
+    ).fetchone()
+    local_key = local_key_row["value"] if local_key_row else None
 
-    if len(serialized_settings) != len(settings):
-        raise ValueError("Settings keys must be non-empty strings.")
+    with transaction(immediate=True) as conn:
+        conn.execute("DELETE FROM settings")
+        for key, value in serialized_settings.items():
+            conn.execute("INSERT INTO settings(key,value) VALUES(?,?)", (key, value))
+        if local_key is not None:
+            conn.execute("INSERT INTO settings(key,value) VALUES('cloud_api_key',?)", (local_key,))
 
-    try:
-        # All deletes and inserts succeed together, or are rolled back.
-        with CONN:
-            CONN.execute("DELETE FROM settings")
-            for key, value in serialized_settings.items():
-                CONN.execute(
-                    "INSERT INTO settings(key, value) VALUES(?, ?)",
-                    (key, value),
+        for table in allowed_tables:
+            if table not in prepared:
+                continue
+            conn.execute(f'DELETE FROM "{table}"')
+            for row in prepared[table]:
+                columns = list(row)
+                quoted = ", ".join('"' + col.replace('"', '""') + '"' for col in columns)
+                placeholders = ", ".join("?" for _ in columns)
+                conn.execute(
+                    f'INSERT INTO "{table}" ({quoted}) VALUES ({placeholders})',
+                    [row[col] for col in columns],
                 )
 
-            for table, rows in prepared.items():
-                CONN.execute(f'DELETE FROM "{table}"')
-
-                for row in rows:
-                    columns = list(row)
-                    quoted_columns = ", ".join(
-                        '"' + column.replace('"', '""') + '"'
-                        for column in columns
-                    )
-                    placeholders = ", ".join("?" for _ in columns)
-
-                    CONN.execute(
-                        f'INSERT INTO "{table}" ({quoted_columns}) '
-                        f'VALUES ({placeholders})',
-                        [row[column] for column in columns],
-                    )
-
-    except Exception:
-        CONN.rollback()
-        raise
-
-    return {"imported": True, "tables": sorted(prepared)}
+    return {"imported": True, "format_version": version, "tables": sorted(prepared)}
 
 def generate_cloud_image(prompt: str):
     settings = get_settings()
