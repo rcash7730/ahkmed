@@ -5,6 +5,7 @@ import os
 import sqlite3
 import threading
 import time
+import weakref
 from contextlib import contextmanager
 
 log = logging.getLogger(__name__)
@@ -62,6 +63,8 @@ def connection():
         conn.execute("PRAGMA journal_mode=WAL")
         _local.connection = conn
         _local.transaction_depth = 0
+        # Close the connection when this request/worker thread is collected.
+        weakref.finalize(threading.current_thread(), conn.close)
     return conn
 
 def close_connection():
@@ -119,8 +122,7 @@ def _migrate(conn):
     if version < 1:
         # Legacy/unversioned databases already contain some or all of these tables.
         # CREATE IF NOT EXISTS upgrades without dropping or rewriting user records.
-        conn.executescript(SCHEMA_SQL)
-        conn.execute("PRAGMA user_version=1")
+        conn.executescript("BEGIN IMMEDIATE;\\n" + SCHEMA_SQL + "\\nPRAGMA user_version=1;\\nCOMMIT;")
         version = 1
     if version < 2:
         with transaction(conn, immediate=True):
