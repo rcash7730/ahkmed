@@ -1,18 +1,19 @@
-"""Adapters that connect Phase C agents to Ahkmed's existing backend."""
+"""Adapters connecting Phase C agents to Ahkmed's inference, FTS5, and memory."""
 from .agents import CodingAgent, GeneralAgent, KnowledgeAgent, MemoryAgent, ResearchAgent
 from .orchestrator import AgentOrchestrator
-from .permissions import PermissionManager
+from .permissions import SQLitePermissionManager
 from .registry import ToolRegistry, ToolSpec
 from .sandbox import PythonSandbox
 
 
 def build_default_framework(*, library_root=None, enable_python=False):
-    """Build agents over the existing inference, FTS5, and memory functions."""
+    """Build agents using persistent grants; Python remains fail-closed."""
     from backend.agent1_cloud_inference import call_llm
     from backend.agent2_ltm import recall_memories
     from document_processor import DocumentProcessor
 
     documents = DocumentProcessor({"library_root": library_root} if library_root else {})
+
     def infer_as(system_prompt):
         def invoke(text):
             _, answer = call_llm([
@@ -29,19 +30,23 @@ def build_default_framework(*, library_root=None, enable_python=False):
         "knowledge": KnowledgeAgent(lambda query: documents.search_document(query)),
         "memory": MemoryAgent(lambda query: recall_memories(query)),
     }
-    orchestrator = AgentOrchestrator(agents)
-    permissions = PermissionManager()
-    permissions.grant("user", "knowledge.search", "memory.read")
+    permissions = SQLitePermissionManager()
+    orchestrator = AgentOrchestrator(
+        agents,
+        permissions=permissions,
+        agent_capabilities={"knowledge": "knowledge.search", "memory": "memory.read"},
+    )
     registry = ToolRegistry(permissions)
     if enable_python:
         sandbox = PythonSandbox()
-        permissions.grant("user", "python.execute")
         registry.register(ToolSpec(
             name="python.execute",
             handler=lambda code: sandbox.run(code).__dict__,
             capability="python.execute",
-            description="Run restricted Python in a resource-limited subprocess",
+            description="Python execution is fail-closed until OS isolation is configured",
             approval_required=True,
             timeout_seconds=5,
+            argument_schema={"properties": {"code": {"type": "string", "maxLength": 20000}},
+                             "required": ["code"], "additionalProperties": False},
         ))
     return orchestrator, registry, permissions
