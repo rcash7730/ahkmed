@@ -77,8 +77,9 @@ class SQLitePermissionManager:
             raise ValueError("Principal must be a non-empty string")
         if not capabilities or any(not isinstance(c, str) or not c.strip() for c in capabilities):
             raise ValueError("At least one non-empty capability is required")
+        from backend.agent6_storage import transaction
         conn = self._connection()
-        with conn:
+        with transaction(conn, immediate=True):
             conn.executemany(
                 """INSERT INTO agent_permissions(principal,capability,granted_at,granted_by)
                    VALUES(?,?,?,?)
@@ -88,8 +89,9 @@ class SQLitePermissionManager:
             )
 
     def revoke(self, principal, *capabilities):
+        from backend.agent6_storage import transaction
         conn = self._connection()
-        with conn:
+        with transaction(conn, immediate=True):
             if capabilities:
                 placeholders = ",".join("?" for _ in capabilities)
                 conn.execute(
@@ -107,9 +109,10 @@ class SQLitePermissionManager:
     def approve(self, principal, capability):
         import time
         import uuid
+        from backend.agent6_storage import transaction
         conn = self._connection()
         now = time.time()
-        with conn:
+        with transaction(conn, immediate=True):
             if not conn.execute(
                 "SELECT 1 FROM agent_permissions WHERE principal=? AND capability=?",
                 (principal, capability),
