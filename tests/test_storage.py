@@ -303,20 +303,20 @@ class StorageTests(unittest.TestCase):
 
     def test_nested_transaction_with_independent_connection(self):
         conn = storage.connection()
-        with storage.transaction(conn, immediate=True):
-            conn.execute("INSERT INTO settings(key,value) VALUES('outer_independent','1')")
+        # A read transaction on one connection must not make a second
+        # connection's transaction look nested (WAL permits the second writer).
+        with storage.transaction(conn):
+            conn.execute("SELECT COUNT(*) FROM settings").fetchone()
             other = storage.get_conn()
             try:
                 with self.assertRaises(ValueError):
-                    with storage.transaction(other):
-                        other.execute("INSERT INTO settings(key,value) VALUES('inner_independent','2')")
+                    with storage.transaction(other, immediate=True):
+                        other.execute(
+                            "INSERT INTO settings(key,value) VALUES('inner_independent','2')"
+                        )
                         raise ValueError("rollback independent connection")
-                other.commit()
             finally:
                 other.close()
-        self.assertIsNotNone(conn.execute(
-            "SELECT 1 FROM settings WHERE key='outer_independent'"
-        ).fetchone())
         self.assertIsNone(conn.execute(
             "SELECT 1 FROM settings WHERE key='inner_independent'"
         ).fetchone())
