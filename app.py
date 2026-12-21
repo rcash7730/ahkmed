@@ -1,7 +1,7 @@
 import json, os, threading, time, uuid, base64
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
-from backend.agent6_storage import CONN, init_db, get_settings, save_settings
+from backend.agent6_storage import CONN, init_db, get_settings, save_settings, close_connection
 from backend.agent1_cloud_inference import call_llm, export_cloud_bundle, import_cloud_bundle, generate_cloud_image, split_reasoning
 from backend.agent2_ltm import add_memory, recall_memories, ingest_conversation
 from backend.agent3_personality import parse_tavern_png, import_character_card, assemble_prompt
@@ -41,6 +41,12 @@ def find_deepest_leaf(chat_id: str, node_id: str):
     return cur
 
 class Handler(BaseHTTPRequestHandler):
+    def handle(self):
+        try:
+            super().handle()
+        finally:
+            close_connection()
+
     def log_message(self, fmt, *args): pass
 
     def _json(self, code, obj):
