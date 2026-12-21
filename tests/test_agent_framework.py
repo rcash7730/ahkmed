@@ -87,7 +87,7 @@ class SandboxTests(unittest.TestCase):
         self.assertFalse(sandbox.run("open('secret.txt')").ok)
 
     def test_allowlisted_import_works(self):
-        result = PythonSandbox().run("import math\\nprint(math.sqrt(81))")
+        result = PythonSandbox().run("import math\nprint(math.sqrt(81))")
         self.assertTrue(result.ok, result.stderr or result.error)
         self.assertEqual(result.stdout.strip(), "9.0")
 
