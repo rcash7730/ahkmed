@@ -157,6 +157,9 @@ class DocumentProcessor:
                 if current and len(candidate) > self.chunk_size:
                     pieces.append(current)
                     overlap = current[-self.chunk_overlap:] if self.chunk_overlap else ""
+                    if overlap:
+                        available = max(0, self.chunk_size - len(paragraph) - 1)
+                        overlap = overlap[-available:] if available else ""
                     current = (overlap + "\n" + paragraph).strip() if overlap else paragraph
                 else:
                     current = candidate
