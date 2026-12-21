@@ -5,7 +5,6 @@ import os
 import sqlite3
 import threading
 import time
-import weakref
 from contextlib import contextmanager
 
 log = logging.getLogger(__name__)
@@ -60,11 +59,8 @@ def connection():
     conn = getattr(_local, "connection", None)
     if conn is None:
         conn = get_conn()
-        conn.execute("PRAGMA journal_mode=WAL")
         _local.connection = conn
         _local.transaction_depth = 0
-        # Close the connection when this request/worker thread is collected.
-        weakref.finalize(threading.current_thread(), conn.close)
     return conn
 
 def close_connection():
