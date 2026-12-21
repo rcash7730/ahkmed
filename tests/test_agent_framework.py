@@ -1,4 +1,10 @@
 import unittest
+import time
+import tempfile
+import os
+
+from backend import agent6_storage as storage
+from backend.agent_framework.permissions import SQLitePermissionManager
 
 from backend.agent_framework import (
     AgentOrchestrator, AgentRequest, PermissionManager, PermissionDenied,
@@ -123,6 +129,54 @@ class SandboxTests(unittest.TestCase):
         sandbox = PythonSandbox()
         self.assertIn("non-empty", sandbox.run(" ").error)
         self.assertIn("20,000", sandbox.run("x" * 20001).error)
+
+
+class PersistentPermissionTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.old_path = storage.DB_PATH
+        storage.close_connection()
+        storage.DB_PATH = os.path.join(self.tmp.name, "permissions.db")
+        storage.init_db()
+        self.permissions = SQLitePermissionManager(approval_ttl_seconds=1)
+
+    def tearDown(self):
+        storage.close_connection()
+        storage.DB_PATH = self.old_path
+        self.tmp.cleanup()
+
+    def test_grants_survive_manager_recreation(self):
+        self.permissions.grant("worker", "documents.read")
+        SQLitePermissionManager().check("worker", "documents.read")
+
+    def test_approval_is_one_shot_and_expiring(self):
+        self.permissions.grant("worker", "dangerous.action")
+        self.permissions.approve("worker", "dangerous.action")
+        self.permissions.require("worker", "dangerous.action", approval_required=True)
+        with self.assertRaises(PermissionDenied):
+            self.permissions.require("worker", "dangerous.action", approval_required=True)
+        self.permissions.approve("worker", "dangerous.action")
+        time.sleep(1.05)
+        with self.assertRaises(PermissionDenied):
+            self.permissions.require("worker", "dangerous.action", approval_required=True)
+
+    def test_revoke_clears_grants_and_pending_approvals(self):
+        self.permissions.grant("worker", "dangerous.action")
+        self.permissions.approve("worker", "dangerous.action")
+        self.permissions.revoke("worker", "dangerous.action")
+        with self.assertRaises(PermissionDenied):
+            self.permissions.require("worker", "dangerous.action", approval_required=True)
+
+    def test_nested_approval_consumption_uses_savepoint(self):
+        self.permissions.grant("worker", "dangerous.action")
+        self.permissions.approve("worker", "dangerous.action")
+        conn = storage.connection()
+        with storage.transaction(conn, immediate=True):
+            self.permissions.require("worker", "dangerous.action", approval_required=True)
+            conn.execute("INSERT INTO settings(key,value) VALUES('nested_permission_test','1')")
+        self.assertEqual(conn.execute(
+            "SELECT value FROM settings WHERE key='nested_permission_test'"
+        ).fetchone()[0], "1")
 
 
 if __name__ == "__main__":
