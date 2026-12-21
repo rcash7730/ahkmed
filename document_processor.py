@@ -219,6 +219,9 @@ class DocumentProcessor:
                        size_bytes=excluded.size_bytes,modified_ns=excluded.modified_ns,updated_at=excluded.updated_at""",
                     (str(path), path.name, path.suffix.lower().lstrip("."), stat.st_size, stat.st_mtime_ns,
                      digest, str(exc)[:2000], now, now))
+                failed_doc = conn.execute("SELECT id FROM documents WHERE source_path=?", (str(path),)).fetchone()
+                if failed_doc:
+                    conn.execute("DELETE FROM document_chunks WHERE document_id=?", (failed_doc["id"],))
             return {"path": str(path), "status": "error", "error": str(exc)}
 
     def index_directory(self, directory: Optional[str] = None, recursive: bool = True) -> Dict:
