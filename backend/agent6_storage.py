@@ -5,11 +5,12 @@ import os
 import sqlite3
 import threading
 import time
+import uuid
 from contextlib import contextmanager
 
 log = logging.getLogger(__name__)
 DB_PATH = os.environ.get("AHKMED_DB", os.path.join(os.path.dirname(os.path.dirname(__file__)), "ahkmed.db"))
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 _local = threading.local()
 _init_lock = threading.RLock()
 
@@ -72,42 +73,36 @@ def close_connection():
 
 @contextmanager
 def transaction(conn=None, immediate=False):
-    """Atomic transaction; nested callers use savepoints."""
+    """Atomic transaction with collision-safe savepoints for nested callers."""
     conn = conn or connection()
-    is_local = getattr(_local, "connection", None) is conn
-    depth = getattr(_local, "transaction_depth", 0) if is_local else 0
-    savepoint = f"ahkmed_sp_{depth}"
-    if depth:
-        conn.execute(f"SAVEPOINT {savepoint}")
+    nested = conn.in_transaction
+    savepoint = "ahkmed_sp_" + uuid.uuid4().hex if nested else None
+    if nested:
+        conn.execute("SAVEPOINT " + savepoint)
     else:
         conn.execute("BEGIN IMMEDIATE" if immediate else "BEGIN")
-    if is_local:
-        _local.transaction_depth = depth + 1
     try:
         yield conn
     except BaseException:
-        if depth:
-            conn.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
-            conn.execute(f"RELEASE SAVEPOINT {savepoint}")
+        if nested:
+            conn.execute("ROLLBACK TO SAVEPOINT " + savepoint)
+            conn.execute("RELEASE SAVEPOINT " + savepoint)
         else:
             conn.rollback()
         raise
     else:
         try:
-            if depth:
-                conn.execute(f"RELEASE SAVEPOINT {savepoint}")
+            if nested:
+                conn.execute("RELEASE SAVEPOINT " + savepoint)
             else:
                 conn.commit()
         except BaseException:
-            if depth:
-                conn.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
-                conn.execute(f"RELEASE SAVEPOINT {savepoint}")
+            if nested:
+                conn.execute("ROLLBACK TO SAVEPOINT " + savepoint)
+                conn.execute("RELEASE SAVEPOINT " + savepoint)
             else:
                 conn.rollback()
             raise
-    finally:
-        if is_local:
-            _local.transaction_depth = depth
 
 class _ConnectionProxy:
     """Compatibility facade: legacy CONN calls are routed to the calling thread."""
@@ -172,6 +167,68 @@ def _migrate(conn):
             conn.execute("CREATE INDEX IF NOT EXISTS idx_kg_edges_character_created ON kg_edges(character_id, created_at)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_lorebooks_character_enabled ON lorebooks(character_id, enabled)")
             conn.execute("PRAGMA user_version=2")
+    if version < 3:
+        with transaction(conn, immediate=True):
+            conn.execute("""
+                CREATE TABLE documents (
+                    id INTEGER PRIMARY KEY,
+                    source_path TEXT NOT NULL UNIQUE,
+                    display_name TEXT NOT NULL,
+                    file_type TEXT NOT NULL,
+                    size_bytes INTEGER,
+                    modified_ns INTEGER,
+                    content_hash TEXT,
+                    status TEXT NOT NULL DEFAULT 'pending'
+                        CHECK(status IN ('pending','indexed','error')),
+                    error TEXT,
+                    indexed_at REAL,
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL
+                )
+            """)
+            conn.execute("""
+                CREATE TABLE document_chunks (
+                    id INTEGER PRIMARY KEY,
+                    document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+                    chunk_index INTEGER NOT NULL,
+                    page_number INTEGER,
+                    section_title TEXT,
+                    content TEXT NOT NULL,
+                    char_count INTEGER NOT NULL DEFAULT 0,
+                    token_count INTEGER,
+                    content_hash TEXT,
+                    created_at REAL NOT NULL,
+                    UNIQUE(document_id, chunk_index)
+                )
+            """)
+            conn.execute("CREATE INDEX idx_document_chunks_document ON document_chunks(document_id, chunk_index)")
+            conn.execute("CREATE INDEX idx_documents_status ON documents(status)")
+            conn.execute("""
+                CREATE VIRTUAL TABLE document_chunks_fts USING fts5(
+                    content, content='document_chunks', content_rowid='id',
+                    tokenize='unicode61'
+                )
+            """)
+            conn.execute("""
+                CREATE TRIGGER document_chunks_ai AFTER INSERT ON document_chunks BEGIN
+                    INSERT INTO document_chunks_fts(rowid, content) VALUES (new.id, new.content);
+                END
+            """)
+            conn.execute("""
+                CREATE TRIGGER document_chunks_ad AFTER DELETE ON document_chunks BEGIN
+                    INSERT INTO document_chunks_fts(document_chunks_fts, rowid, content)
+                    VALUES ('delete', old.id, old.content);
+                END
+            """)
+            conn.execute("""
+                CREATE TRIGGER document_chunks_au AFTER UPDATE OF content ON document_chunks BEGIN
+                    INSERT INTO document_chunks_fts(document_chunks_fts, rowid, content)
+                    VALUES ('delete', old.id, old.content);
+                    INSERT INTO document_chunks_fts(rowid, content) VALUES (new.id, new.content);
+                END
+            """)
+            conn.execute("PRAGMA user_version=3")
+
 
 def init_db():
     with _init_lock:
