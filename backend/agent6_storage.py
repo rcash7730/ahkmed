@@ -122,7 +122,7 @@ def _migrate(conn):
     if version < 1:
         # Legacy/unversioned databases already contain some or all of these tables.
         # CREATE IF NOT EXISTS upgrades without dropping or rewriting user records.
-        conn.executescript("BEGIN IMMEDIATE;\\n" + SCHEMA_SQL + "\\nPRAGMA user_version=1;\\nCOMMIT;")
+        conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA_SQL + "\nPRAGMA user_version=1;\nCOMMIT;")
         version = 1
     if version < 2:
         with transaction(conn, immediate=True):
