@@ -8,11 +8,11 @@ This change adds a framework layer without changing the existing chat route or d
 - Specialized agent adapters: general, knowledge, memory, coding, and research.
 - `ToolRegistry`: unique tool registration and capability-checked execution.
 - `PermissionManager`: per-principal grants, revocation, and one-shot explicit approvals.
-- `PythonSandbox`: fail-closed execution gate. Python execution is intentionally disabled until a verified OS-level isolation backend is integrated.
+- `PythonSandbox`: nsjail-backed isolated worker. Execution fails closed unless nsjail and an administrator-provisioned, root-owned, read-only root filesystem are present and verified.
 
 ## Security boundary
 
-Python execution is deliberately disabled. AST filters, restricted builtins, temporary directories, and subprocess resource limits are not sufficient isolation: Python object introspection and formatting features can bypass simplistic filters, and a child process running as the application account may still read that account's files. Do not enable arbitrary code execution until a dedicated unprivileged identity, isolated filesystem, network isolation, syscall restrictions (or a maintained container/VM boundary), resource limits, and adversarial escape tests are in place.
+Python execution is delegated to nsjail, never the application interpreter. The worker requires a dedicated root-owned, read-only rootfs containing only its runtime; it mounts no host application directories, uses an unprivileged UID/GID, disables procfs and loopback networking, provides only a temporary tmpfs scratch directory, and applies address-space, CPU, file-size, descriptor, wall-clock, and bounded-output limits. Execution remains fail-closed until nsjail is installed and the rootfs is mounted read-only. This is defense in depth, not a claim of perfect isolation: keep the worker unexposed to untrusted remote clients until the deployed kernel/runtime configuration has passed adversarial escape tests.
 
 Tool handlers are synchronous. The registry's duration budget is checked after return and is not a hard interrupt for arbitrary in-process handlers; handlers must enforce their own I/O deadlines or run in a separate worker process.
 

@@ -2,6 +2,8 @@ import unittest
 import time
 import tempfile
 import os
+import stat
+from unittest.mock import patch
 
 from backend import agent6_storage as storage
 from backend.agent_framework.permissions import SQLitePermissionManager
@@ -11,6 +13,7 @@ from backend.agent_framework import (
     PythonSandbox, ToolRegistry, ToolSpec,
 )
 from backend.agent_framework.agents import GeneralAgent, KnowledgeAgent, MemoryAgent
+from backend.agent_framework.sandbox import PythonSandbox
 
 
 class PermissionTests(unittest.TestCase):
@@ -162,6 +165,22 @@ class SandboxTests(unittest.TestCase):
         for code in ("import os", "open('secret.txt')", "import math"):
             with self.subTest(code=code):
                 self.assertFalse(sandbox.run(code).ok)
+
+    def test_worker_stays_disabled_without_nsjail_and_rootfs(self):
+        result = PythonSandbox(nsjail_path=None, rootfs=None).run("print('hello')")
+        self.assertFalse(result.ok)
+        self.assertIn("nsjail", result.error.lower())
+
+    def test_worker_command_has_isolation_and_no_host_mounts(self):
+        sandbox = PythonSandbox(rootfs="/srv/ahkmed-python-rootfs", nsjail_path="/usr/bin/nsjail")
+        command = sandbox._build_command("print('safe')")
+        self.assertIn("--chroot", command)
+        self.assertIn("--disable_proc", command)
+        self.assertIn("--iface_no_lo", command)
+        self.assertIn("--tmpfsmount", command)
+        self.assertIn("--rlimit_as", command)
+        self.assertNotIn("--bindmount", command)
+        self.assertEqual(command[-4:], ["-I", "-S", "-c", "print('safe')"])
 
     def test_empty_and_oversized_inputs_are_rejected(self):
         sandbox = PythonSandbox()
