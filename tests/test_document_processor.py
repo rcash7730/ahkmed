@@ -97,6 +97,44 @@ class DocumentProcessorTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "outside"):
             self.processor.index_document(str(outside))
 
+    def test_docx_paragraphs_and_tables_are_extracted(self):
+        from docx import Document
+
+        source = self.root / "specification.docx"
+        doc = Document()
+        doc.add_heading("Pump specifications", level=1)
+        doc.add_paragraph("Maximum operating pressure is 250 psi.")
+        table = doc.add_table(rows=1, cols=2)
+        table.rows[0].cells[0].text = "Flow rate"
+        table.rows[0].cells[1].text = "18 gallons per minute"
+        doc.save(str(source))
+
+        sections = self.processor.process_docx(str(source))
+        combined = "\\n".join(section["content"] for section in sections)
+        self.assertIn("250 psi", combined)
+        self.assertIn("18 gallons per minute", combined)
+        result = self.processor.index_document(str(source))
+        self.assertEqual(result["status"], "indexed")
+        self.assertTrue(self.processor.search_document("gallons minute"))
+
+    def test_pdf_page_numbers_are_preserved(self):
+        import pymupdf
+
+        source = self.root / "reference.pdf"
+        pdf = pymupdf.open()
+        page = pdf.new_page()
+        page.insert_text((72, 72), "Hydraulic pump calibration reference")
+        pdf.save(str(source))
+        pdf.close()
+
+        pages = self.processor.process_pdf(str(source))
+        self.assertEqual(len(pages), 1)
+        self.assertEqual(pages[0]["page_number"], 1)
+        result = self.processor.index_document(str(source))
+        self.assertEqual(result["status"], "indexed")
+        found = self.processor.search_document("pump calibration")
+        self.assertEqual(found[0]["page_number"], 1)
+
     def test_empty_document_is_recorded_as_error_without_chunks(self):
         source = self.root / "empty.txt"
         source.write_text("   \n  ", encoding="utf-8")
