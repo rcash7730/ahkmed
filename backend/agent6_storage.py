@@ -5,7 +5,6 @@ import os
 import sqlite3
 import threading
 import time
-import weakref
 from contextlib import contextmanager
 
 log = logging.getLogger(__name__)
@@ -62,7 +61,6 @@ def connection():
         conn = get_conn()
         _local.connection = conn
         _local.transaction_depth = 0
-        weakref.finalize(threading.current_thread(), conn.close)
     return conn
 
 def close_connection():
