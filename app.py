@@ -1,7 +1,7 @@
-import json, os, threading, time, uuid, base64
+import json, os, threading, time, uuid, base64, sqlite3
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
-from backend.agent6_storage import CONN, init_db, get_settings, save_settings
+from backend.agent6_storage import CONN, init_db, get_settings, save_settings, close_connection
 from backend.agent1_cloud_inference import call_llm, export_cloud_bundle, import_cloud_bundle, generate_cloud_image, split_reasoning
 from backend.agent2_ltm import add_memory, recall_memories, ingest_conversation
 from backend.agent3_personality import parse_tavern_png, import_character_card, assemble_prompt
@@ -30,6 +30,13 @@ def get_chat_branch(chat_id: str, leaf_id: str = None):
     chain.reverse()
     return chain
 
+def ingest_background(chat_id: str, character_id: str, transcript: str):
+    """Run memory ingestion on its own connection and always release it."""
+    try:
+        return ingest_conversation(chat_id, character_id, transcript)
+    finally:
+        close_connection()
+
 def find_deepest_leaf(chat_id: str, node_id: str):
     rows = [dict(r) for r in CONN.execute("SELECT id, parent_id FROM messages WHERE chat_id=? ORDER BY created_at ASC", (chat_id,)).fetchall()]
     children = {}
@@ -41,6 +48,12 @@ def find_deepest_leaf(chat_id: str, node_id: str):
     return cur
 
 class Handler(BaseHTTPRequestHandler):
+    def handle(self):
+        try:
+            super().handle()
+        finally:
+            close_connection()
+
     def log_message(self, fmt, *args): pass
 
     def _json(self, code, obj):
@@ -95,7 +108,8 @@ class Handler(BaseHTTPRequestHandler):
         full = os.path.normpath(os.path.join(WEB_DIR, rel))
         if not full.startswith(WEB_DIR) or not os.path.isfile(full):
             full = os.path.join(WEB_DIR, "index.html")
-        data = open(full, "rb").read()
+        with open(full, "rb") as asset_file:
+            data = asset_file.read()
         self.send_response(200)
         self.send_header("Content-Type", MIME.get(os.path.splitext(full)[1], "application/octet-stream"))
         self.send_header("Content-Length", str(len(data)))
@@ -223,7 +237,7 @@ class Handler(BaseHTTPRequestHandler):
             CONN.commit()
             if get_settings().get("auto_ltm", True) and len(history) >= 2:
                 snip = "\n".join(f"{m.get('speaker_name', m['role'])}: {m['content']}" for m in history[-4:]) + f"\n{speaker_char['name']}: {clean_text}"
-                threading.Thread(target=ingest_conversation, args=(chat_id, speaker_char["id"], snip), daemon=True).start()
+                threading.Thread(target=ingest_background, args=(chat_id, speaker_char["id"], snip), daemon=True).start()
             send_ev({"type": "done", "message_id": aid, "sentiment": sentiment, "content": clean_text, "reasoning": final_reason})
             return
         if path == "/api/memory/add":
@@ -251,7 +265,13 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/cloud/image":
             return self._json(200, generate_cloud_image(self._read_json()["prompt"]))
         if path == "/api/cloud/sync/import":
-            return self._json(200, {"imported": import_cloud_bundle(self._read_json())})
+            try:
+                result = import_cloud_bundle(self._read_json())
+                return self._json(200, {"imported": result})
+            except (ValueError, sqlite3.IntegrityError) as exc:
+                return self._json(400, {"error": str(exc)})
+            except Exception:
+                return self._json(500, {"error": "Cloud restore failed; no partial changes were committed."})
         return self._json(404, {"error": "Not found"})
 
     def do_DELETE(self):

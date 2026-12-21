@@ -1,6 +1,6 @@
 import base64, json, struct, time, uuid, zlib
 from typing import Dict, Any, List, Optional
-from .agent6_storage import CONN
+from .agent6_storage import CONN, transaction
 from .agent2_ltm import match_lorebooks, recall_memories
 from .agent1_cloud_inference import DAN_SYSTEM_PROMPT
 
@@ -29,17 +29,17 @@ def import_character_card(card_json: Dict[str, Any], avatar_b64: str = "") -> st
     tags = data.get("tags", [])
     if isinstance(tags, str):
         tags = [t.strip() for t in tags.split(",") if t.strip()]
-    CONN.execute(
-        """INSERT INTO characters(id,name,tagline,description,personality,scenario,first_message,
-           example_dialogue,system_prompt,post_history,tags,voice_id,voice_rate,avatar_b64,is_hub,created_at)
-           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-        (cid, data.get("name", "Unnamed"), (data.get("creator_notes", "") or data.get("personality", ""))[:120],
-         data.get("description", ""), data.get("personality", ""), data.get("scenario", ""),
-         data.get("first_mes", data.get("first_message", "")), data.get("mes_example", data.get("example_dialogue", "")),
-         data.get("system_prompt", ""), data.get("post_history_instructions", ""), json.dumps(tags),
-         "alloy", 1.0, avatar_b64, 1, time.time())
-    )
-    CONN.commit()
+    with transaction(immediate=True) as conn:
+        conn.execute(
+            """INSERT INTO characters(id,name,tagline,description,personality,scenario,first_message,
+               example_dialogue,system_prompt,post_history,tags,voice_id,voice_rate,avatar_b64,is_hub,created_at)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (cid, data.get("name", "Unnamed"), (data.get("creator_notes", "") or data.get("personality", ""))[:120],
+             data.get("description", ""), data.get("personality", ""), data.get("scenario", ""),
+             data.get("first_mes", data.get("first_message", "")), data.get("mes_example", data.get("example_dialogue", "")),
+             data.get("system_prompt", ""), data.get("post_history_instructions", ""), json.dumps(tags),
+             "alloy", 1.0, avatar_b64, 1, time.time())
+        )
     return cid
 
 def assemble_prompt(chat: Dict[str, Any], speaker_char: Dict[str, Any], persona: Optional[Dict[str, Any]],
