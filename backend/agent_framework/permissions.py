@@ -58,3 +58,110 @@ class PermissionManager:
             self.check(principal, capability, approval_required=approval_required)
             if approval_required:
                 self.approvals.discard((principal, capability))
+
+
+
+class SQLitePermissionManager:
+    """SQLite-backed grants and expiring, single-use approval tokens."""
+
+    def __init__(self, connection_factory=None, *, approval_ttl_seconds=300):
+        if connection_factory is None:
+            from backend.agent6_storage import connection
+            connection_factory = connection
+        self._connection = connection_factory
+        self.approval_ttl_seconds = max(1, int(approval_ttl_seconds))
+
+    def grant(self, principal, *capabilities, granted_by="system"):
+        import time
+        if not isinstance(principal, str) or not principal.strip():
+            raise ValueError("Principal must be a non-empty string")
+        if not capabilities or any(not isinstance(c, str) or not c.strip() for c in capabilities):
+            raise ValueError("At least one non-empty capability is required")
+        conn = self._connection()
+        with conn:
+            conn.executemany(
+                """INSERT INTO agent_permissions(principal,capability,granted_at,granted_by)
+                   VALUES(?,?,?,?)
+                   ON CONFLICT(principal,capability) DO UPDATE SET
+                     granted_at=excluded.granted_at, granted_by=excluded.granted_by""",
+                [(principal, c, time.time(), granted_by) for c in capabilities],
+            )
+
+    def revoke(self, principal, *capabilities):
+        conn = self._connection()
+        with conn:
+            if capabilities:
+                placeholders = ",".join("?" for _ in capabilities)
+                conn.execute(
+                    f"DELETE FROM agent_permissions WHERE principal=? AND capability IN ({placeholders})",
+                    (principal, *capabilities),
+                )
+                conn.execute(
+                    f"DELETE FROM agent_approvals WHERE principal=? AND capability IN ({placeholders})",
+                    (principal, *capabilities),
+                )
+            else:
+                conn.execute("DELETE FROM agent_permissions WHERE principal=?", (principal,))
+                conn.execute("DELETE FROM agent_approvals WHERE principal=?", (principal,))
+
+    def approve(self, principal, capability):
+        import time
+        import uuid
+        conn = self._connection()
+        now = time.time()
+        with conn:
+            if not conn.execute(
+                "SELECT 1 FROM agent_permissions WHERE principal=? AND capability=?",
+                (principal, capability),
+            ).fetchone():
+                raise PermissionDenied(f"{principal!r} lacks capability {capability!r}")
+            conn.execute("DELETE FROM agent_approvals WHERE expires_at<=?", (now,))
+            token = uuid.uuid4().hex
+            conn.execute(
+                "INSERT INTO agent_approvals(id,principal,capability,created_at,expires_at) VALUES(?,?,?,?,?)",
+                (token, principal, capability, now, now + self.approval_ttl_seconds),
+            )
+            return token
+
+    def check(self, principal, capability, *, approval_required=False):
+        import time
+        conn = self._connection()
+        if not conn.execute(
+            "SELECT 1 FROM agent_permissions WHERE principal=? AND capability=?",
+            (principal, capability),
+        ).fetchone():
+            raise PermissionDenied(f"{principal!r} lacks capability {capability!r}")
+        if approval_required and not conn.execute(
+            "SELECT 1 FROM agent_approvals WHERE principal=? AND capability=? AND expires_at>?",
+            (principal, capability, time.time()),
+        ).fetchone():
+            raise PermissionDenied(f"Explicit, unexpired approval required for {capability!r}")
+
+    def require(self, principal, capability, *, approval_required=False):
+        import time
+        import uuid
+        conn = self._connection()
+        now = time.time()
+        # BEGIN IMMEDIATE serializes competing consumers so a single approval
+        # cannot authorize two concurrent tool executions.
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            if not conn.execute(
+                "SELECT 1 FROM agent_permissions WHERE principal=? AND capability=?",
+                (principal, capability),
+            ).fetchone():
+                raise PermissionDenied(f"{principal!r} lacks capability {capability!r}")
+            if approval_required:
+                row = conn.execute(
+                    """SELECT id FROM agent_approvals
+                       WHERE principal=? AND capability=? AND expires_at>?
+                       ORDER BY created_at LIMIT 1""",
+                    (principal, capability, now),
+                ).fetchone()
+                if row is None:
+                    raise PermissionDenied(f"Explicit, unexpired approval required for {capability!r}")
+                conn.execute("DELETE FROM agent_approvals WHERE id=?", (row["id"],))
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            raise
