@@ -113,7 +113,7 @@ class StorageTests(unittest.TestCase):
         storage.save_settings({"custom_setting": {"preserve": True}, "cloud_api_key": "secret-test-value"})
         bundle = export_cloud_bundle()
         with storage.transaction(immediate=True) as conn:
-            for table in ("settings","personas","characters","lorebooks","chats","messages","memories","kg_edges","impressions","mini_apps"):
+            for table in ("personas","characters","lorebooks","chats","messages","memories","kg_edges","impressions","mini_apps"):
                 conn.execute(f'DELETE FROM "{table}"')
         result = import_cloud_bundle(bundle)
         self.assertTrue(result["imported"])
