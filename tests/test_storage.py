@@ -122,6 +122,7 @@ class StorageTests(unittest.TestCase):
         for table in ("characters","personas","chats","messages","lorebooks","mini_apps","memories","kg_edges","impressions"):
             self.assertEqual(restored[table], bundle[table], table)
         self.assertEqual(restored["settings"]["custom_setting"], {"preserve": True})
+        self.assertNotIn("cloud_api_key", bundle["settings"])
         self.assertEqual(restored["settings"]["cloud_api_key"], "secret-test-value")
 
     def test_cloud_restore_partial_bundle_leaves_omitted_tables_untouched(self):
@@ -148,6 +149,46 @@ class StorageTests(unittest.TestCase):
                 import_cloud_bundle(bundle)
             self.assertEqual(storage.get_settings()["restore_marker"], "keep")
             self.assertIsNotNone(storage.connection().execute("SELECT 1 FROM characters WHERE id='keep-char'").fetchone())
+
+    def test_migration_validation_failure_rolls_back_schema_and_version(self):
+        storage.close_connection()
+        broken = os.path.join(self.tmp.name, "broken-legacy.db")
+        conn = sqlite3.connect(broken)
+        conn.execute("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        conn.execute("CREATE TABLE characters (id TEXT PRIMARY KEY, name TEXT NOT NULL)")
+        conn.commit()
+        conn.close()
+        storage.DB_PATH = broken
+        with self.assertRaisesRegex(RuntimeError, "missing required columns"):
+            storage.init_db()
+        check = sqlite3.connect(broken)
+        try:
+            self.assertEqual(check.execute("PRAGMA user_version").fetchone()[0], 0)
+            self.assertEqual(
+                {r[0] for r in check.execute("SELECT name FROM sqlite_master WHERE type='table'")},
+                {"settings", "characters"},
+            )
+        finally:
+            check.close()
+
+    def test_cloud_bundle_versioning_and_local_api_key_protection(self):
+        storage.save_settings({"cloud_api_key": "local-device-secret", "temperature": 0.61})
+        exported = export_cloud_bundle()
+        self.assertEqual(exported["format_version"], 1)
+        self.assertNotIn("cloud_api_key", exported["settings"])
+        import_cloud_bundle({
+            "format_version": 1,
+            "settings": {"temperature": 0.2, "cloud_api_key": "attacker-supplied-secret"},
+        })
+        settings = storage.get_settings()
+        self.assertEqual(settings["cloud_api_key"], "local-device-secret")
+        self.assertEqual(settings["temperature"], 0.2)
+
+    def test_cloud_bundle_rejects_future_version_without_changes(self):
+        storage.save_settings({"restore_marker": "keep"})
+        with self.assertRaisesRegex(ValueError, "Unsupported cloud bundle format"):
+            import_cloud_bundle({"format_version": 999, "settings": {"restore_marker": "replace"}})
+        self.assertEqual(storage.get_settings()["restore_marker"], "keep")
 
     def test_malformed_setting_falls_back_without_deleting_value(self):
         storage.connection().execute("INSERT INTO settings VALUES('temperature', '{bad json')")
