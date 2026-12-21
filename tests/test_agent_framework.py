@@ -28,6 +28,19 @@ class PermissionTests(unittest.TestCase):
         with self.assertRaises(PermissionDenied):
             permissions.require("user", "python.execute", approval_required=True)
 
+    def test_revoking_capability_also_revokes_pending_approval(self):
+        permissions = PermissionManager()
+        permissions.grant("user", "file.write")
+        permissions.approve("user", "file.write")
+        permissions.revoke("user", "file.write")
+        with self.assertRaises(PermissionDenied):
+            permissions.require("user", "file.write", approval_required=True)
+
+    def test_approval_cannot_be_created_without_a_grant(self):
+        permissions = PermissionManager()
+        with self.assertRaises(PermissionDenied):
+            permissions.approve("user", "python.execute")
+
 
 class RegistryTests(unittest.TestCase):
     def test_register_execute_and_permission_check(self):
