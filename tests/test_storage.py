@@ -25,10 +25,9 @@ class StorageTests(unittest.TestCase):
         storage.close_connection()
         legacy = os.path.join(self.tmp.name, "legacy.db")
         conn = sqlite3.connect(legacy)
-        conn.execute("CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        conn.executescript(storage.SCHEMA_SQL)
         conn.execute("INSERT INTO settings VALUES('temperature', '0.33')")
-        conn.execute("CREATE TABLE characters(id TEXT PRIMARY KEY, name TEXT NOT NULL)")
-        conn.execute("INSERT INTO characters VALUES('keep-me', 'Existing Character')")
+        conn.execute("INSERT INTO characters(id, name) VALUES('keep-me', 'Existing Character')")
         conn.commit()
         conn.close()
         storage.DB_PATH = legacy
