@@ -106,12 +106,19 @@ class DocumentProcessor:
             style = (paragraph.style.name or "").lower() if paragraph.style else ""
             if style.startswith("heading") or style == "title":
                 if body:
-                    sections.append({"page_number": None, "section_title": heading, "content": "\n".join(body)})
+                    sections.append({"page_number": None, "section_title": heading, "content": "\\n".join(body)})
                 heading, body = text, []
             else:
                 body.append(text)
+        # Tables frequently hold specifications and reference data in DOCX files.
+        for table in doc.tables:
+            for row in table.rows:
+                cells = [cell.text.strip().replace("\\n", " / ") for cell in row.cells]
+                row_text = " | ".join(cell for cell in cells if cell)
+                if row_text:
+                    body.append(row_text)
         if body:
-            sections.append({"page_number": None, "section_title": heading, "content": "\n".join(body)})
+            sections.append({"page_number": None, "section_title": heading, "content": "\\n".join(body)})
         if not sections and heading:
             sections.append({"page_number": None, "section_title": heading, "content": heading})
         return sections
