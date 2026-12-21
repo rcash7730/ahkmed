@@ -1,6 +1,7 @@
-"""Intent routing and execution coordinator."""
+"""Intent routing and permission-aware execution coordinator."""
 from dataclasses import dataclass, field
 from .agents import AgentContext
+from .permissions import PermissionDenied
 
 
 @dataclass
@@ -20,11 +21,14 @@ class AgentResult:
 
 
 class AgentOrchestrator:
-    def __init__(self, agents: dict, *, default_agent: str = "general"):
+    def __init__(self, agents: dict, *, default_agent: str = "general",
+                 permissions=None, agent_capabilities=None):
         if default_agent not in agents:
             raise ValueError("Default agent must be registered")
         self.agents = dict(agents)
         self.default_agent = default_agent
+        self.permissions = permissions
+        self.agent_capabilities = dict(agent_capabilities or {})
 
     @staticmethod
     def route(text: str) -> tuple[str, str]:
@@ -44,12 +48,17 @@ class AgentOrchestrator:
     def handle(self, request: AgentRequest) -> AgentResult:
         if not isinstance(request, AgentRequest):
             raise TypeError("request must be an AgentRequest")
+        if not isinstance(request.text, str) or not request.text.strip():
+            raise ValueError("Request text cannot be empty")
         if request.preferred_agent:
             selected, reason = request.preferred_agent, "explicit agent selection"
         else:
             selected, reason = self.route(request.text)
         if selected not in self.agents:
             selected, reason = self.default_agent, "requested route unavailable; used default agent"
+        capability = self.agent_capabilities.get(selected)
+        if capability and self.permissions is not None:
+            self.permissions.require(request.principal, capability)
         context = AgentContext(request.principal, request.conversation_id, request.metadata)
         output = self.agents[selected].run(request.text, context)
         return AgentResult(selected, output, reason)
