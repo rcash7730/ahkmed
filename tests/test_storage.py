@@ -4,8 +4,10 @@ import sqlite3
 import tempfile
 import threading
 import unittest
+from pathlib import Path
 
 from backend import agent6_storage as storage
+from backend.agent1_cloud_inference import export_cloud_bundle, import_cloud_bundle
 
 
 class StorageTests(unittest.TestCase):
@@ -25,7 +27,8 @@ class StorageTests(unittest.TestCase):
         storage.close_connection()
         legacy = os.path.join(self.tmp.name, "legacy.db")
         conn = sqlite3.connect(legacy)
-        conn.executescript(storage.SCHEMA_SQL)
+        fixture = Path(__file__).parent / "fixtures" / "legacy_schema_v0.sql"
+        conn.executescript(fixture.read_text(encoding="utf-8"))
         conn.execute("INSERT INTO settings VALUES('temperature', '0.33')")
         conn.execute("INSERT INTO characters(id, name) VALUES('keep-me', 'Existing Character')")
         conn.commit()
@@ -39,6 +42,112 @@ class StorageTests(unittest.TestCase):
             self.assertEqual(storage.get_settings()["temperature"], 0.33)
         finally:
             conn.close()
+
+    def test_legacy_fixture_migrates_without_changing_any_existing_rows(self):
+        storage.close_connection()
+        legacy = os.path.join(self.tmp.name, "fixture-legacy.db")
+        conn = sqlite3.connect(legacy)
+        fixture = os.path.join(os.path.dirname(__file__), "fixtures", "legacy_schema_v0.sql")
+        with open(fixture, encoding="utf-8") as handle:
+            conn.executescript(handle.read())
+        conn.execute("INSERT INTO settings VALUES(?,?)", ("temperature", "0.33"))
+        conn.execute("INSERT INTO settings VALUES(?,?)", ("custom_old_setting", '{"nested":[1,2]}'))
+        conn.execute("INSERT INTO characters(id,name,tags,created_at) VALUES(?,?,?,?)",
+                     ("old-char", "Legacy character", '["legacy","keep"]', 10.0))
+        conn.execute("INSERT INTO chats(id,title,character_ids,created_at) VALUES(?,?,?,?)",
+                     ("old-chat", "Legacy chat", '["old-char"]', 11.0))
+        conn.execute("INSERT INTO messages(id,chat_id,role,content,created_at) VALUES(?,?,?,?,?)",
+                     ("old-message", "old-chat", "user", "Preserve this transcript", 12.0))
+        conn.execute("INSERT INTO memories(id,character_id,chat_id,text,embedding,created_at) VALUES(?,?,?,?,?,?)",
+                     ("old-memory", "old-char", "old-chat", "Keep memory", "[0.1,0.2]", 13.0))
+        conn.commit()
+        conn.close()
+        storage.DB_PATH = legacy
+        storage.init_db()
+        conn = storage.get_conn()
+        try:
+            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], storage.SCHEMA_VERSION)
+            self.assertEqual(conn.execute("SELECT value FROM settings WHERE key='custom_old_setting'").fetchone()[0], '{"nested":[1,2]}')
+            self.assertEqual(conn.execute("SELECT content FROM messages WHERE id='old-message'").fetchone()[0], "Preserve this transcript")
+            self.assertEqual(conn.execute("SELECT text FROM memories WHERE id='old-memory'").fetchone()[0], "Keep memory")
+            self.assertEqual(conn.execute("SELECT tags FROM characters WHERE id='old-char'").fetchone()[0], '["legacy","keep"]')
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM chats WHERE id='old-chat'").fetchone()[0], 1)
+            self.assertEqual(conn.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+            self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
+        finally:
+            conn.close()
+
+    def test_migration_refuses_newer_schema_without_mutating_it(self):
+        conn = sqlite3.connect(storage.DB_PATH)
+        conn.execute("PRAGMA user_version=999")
+        conn.commit()
+        conn.close()
+        with self.assertRaisesRegex(RuntimeError, "newer than supported"):
+            storage.init_db()
+        conn = sqlite3.connect(storage.DB_PATH)
+        try:
+            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 999)
+        finally:
+            conn.close()
+
+    def test_migration_is_idempotent_and_indexes_exist(self):
+        storage.init_db()
+        storage.init_db()
+        conn = storage.connection()
+        indexes = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+        self.assertTrue({"idx_messages_chat_created", "idx_memories_character_created",
+                         "idx_kg_edges_character_created", "idx_lorebooks_character_enabled"}.issubset(indexes))
+        self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], storage.SCHEMA_VERSION)
+
+    def test_cloud_bundle_full_round_trip_preserves_all_tables(self):
+        with storage.transaction(immediate=True) as conn:
+            conn.execute("INSERT INTO personas(id,name,bio,is_default,created_at) VALUES('p1','Persona','Bio',1,1)")
+            conn.execute("INSERT INTO characters(id,name,tags,created_at) VALUES('c1','Character','[]',2)")
+            conn.execute("INSERT INTO lorebooks(id,title,keywords,content) VALUES('l1','Lore','key','body')")
+            conn.execute("INSERT INTO chats(id,title,character_ids,created_at) VALUES('ch1','Chat','[\"c1\"]',3)")
+            conn.execute("INSERT INTO messages(id,chat_id,role,content,created_at) VALUES('m1','ch1','user','hello',4)")
+            conn.execute("INSERT INTO memories(id,character_id,chat_id,text,embedding,created_at) VALUES('mem1','c1','ch1','fact','[0.1]',5)")
+            conn.execute("INSERT INTO kg_edges(id,character_id,subject,relation,object,created_at) VALUES('e1','c1','a','likes','b',6)")
+            conn.execute("INSERT INTO impressions(character_id,summary,updated_at) VALUES('c1','summary',7)")
+            conn.execute("INSERT INTO mini_apps(id,name,html_code) VALUES('mini1','Mini','<b>x</b>')")
+        storage.save_settings({"custom_setting": {"preserve": True}, "cloud_api_key": "secret-test-value"})
+        bundle = export_cloud_bundle()
+        with storage.transaction(immediate=True) as conn:
+            for table in ("settings","personas","characters","lorebooks","chats","messages","memories","kg_edges","impressions","mini_apps"):
+                conn.execute(f'DELETE FROM "{table}"')
+        result = import_cloud_bundle(bundle)
+        self.assertTrue(result["imported"])
+        self.assertEqual(set(result["tables"]), {"characters","personas","chats","messages","lorebooks","mini_apps","memories","kg_edges","impressions"})
+        restored = export_cloud_bundle()
+        for table in ("characters","personas","chats","messages","lorebooks","mini_apps","memories","kg_edges","impressions"):
+            self.assertEqual(restored[table], bundle[table], table)
+        self.assertEqual(restored["settings"]["custom_setting"], {"preserve": True})
+        self.assertEqual(restored["settings"]["cloud_api_key"], "secret-test-value")
+
+    def test_cloud_restore_partial_bundle_leaves_omitted_tables_untouched(self):
+        with storage.transaction(immediate=True) as conn:
+            conn.execute("INSERT INTO characters(id,name) VALUES('keep-char','Keep')")
+            conn.execute("INSERT INTO memories(id,character_id,text,embedding) VALUES('keep-mem','keep-char','Keep memory','[]')")
+        result = import_cloud_bundle({"settings": {"temperature": 0.4}, "characters": []})
+        self.assertTrue(result["imported"])
+        self.assertIsNone(storage.connection().execute("SELECT 1 FROM characters WHERE id='keep-char'").fetchone())
+        self.assertIsNotNone(storage.connection().execute("SELECT 1 FROM memories WHERE id='keep-mem'").fetchone())
+
+    def test_cloud_restore_rejects_invalid_payload_before_any_changes(self):
+        storage.save_settings({"restore_marker": "keep"})
+        with storage.transaction(immediate=True) as conn:
+            conn.execute("INSERT INTO characters(id,name) VALUES('keep-char','Keep')")
+        invalid = [
+            {"settings": {"restore_marker": "replace"}, "characters": "not-a-list"},
+            {"settings": {"restore_marker": "replace"}, "characters": [{"id": "x", "not_a_column": "bad"}]},
+            {"settings": {"restore_marker": "replace"}, "surprise_table": []},
+            {"settings": {"restore_marker": "replace"}, "memories": [{"id": "bad", "text": "missing embedding"}]},
+        ]
+        for bundle in invalid:
+            with self.subTest(bundle=bundle), self.assertRaises((ValueError, sqlite3.IntegrityError)):
+                import_cloud_bundle(bundle)
+            self.assertEqual(storage.get_settings()["restore_marker"], "keep")
+            self.assertIsNotNone(storage.connection().execute("SELECT 1 FROM characters WHERE id='keep-char'").fetchone())
 
     def test_malformed_setting_falls_back_without_deleting_value(self):
         storage.connection().execute("INSERT INTO settings VALUES('temperature', '{bad json')")
