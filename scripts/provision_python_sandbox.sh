@@ -12,16 +12,15 @@ if ! command -v apt-get >/dev/null 2>&1; then
   exit 1
 fi
 
-apt-get update
-candidate="$(apt-cache policy nsjail | awk '/Candidate:/ {print $2}')"
-if [[ -z "$candidate" || "$candidate" == "(none)" ]]; then
-  echo "No nsjail package candidate exists in the configured APT repositories." >&2
-  echo "Install nsjail from a trusted source; this script will not download an unverified binary." >&2
+NSJAIL="${AHKMED_NSJAIL_PATH:-$(command -v nsjail || true)}"
+if [[ -z "$NSJAIL" || ! -x "$NSJAIL" ]]; then
+  echo "A built, executable nsjail binary is required." >&2
+  echo "Build the Ahkmed fork and set AHKMED_NSJAIL_PATH=/absolute/path/to/nsjail." >&2
   exit 1
 fi
-DEBIAN_FRONTEND=noninteractive apt-get install -y nsjail debootstrap util-linux
 
-NSJAIL="$(command -v nsjail)"
+apt-get update
+DEBIAN_FRONTEND=noninteractive apt-get install -y debootstrap util-linux
 SOURCE=/var/lib/ahkmed/python-rootfs
 TARGET=/srv/ahkmed-python-rootfs
 SUITE=bookworm
