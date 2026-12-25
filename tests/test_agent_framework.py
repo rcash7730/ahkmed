@@ -154,7 +154,13 @@ class OrchestratorTests(unittest.TestCase):
 
 class SandboxTests(unittest.TestCase):
     def test_execution_fails_closed_until_os_isolation_exists(self):
-        result = PythonSandbox().run("print(sum(range(5)))")
+        with patch.dict(os.environ, {
+            "AHKMED_NSJAIL_PATH": "",
+            "AHKMED_PYTHON_ROOTFS": "",
+            "AHKMED_NSJAIL_UID_MAPPING": "",
+            "AHKMED_NSJAIL_GID_MAPPING": "",
+        }):
+            result = PythonSandbox().run("print(sum(range(5)))")
         self.assertFalse(result.ok)
         self.assertIn("disabled", result.error.lower())
         self.assertIn("nsjail", result.error.lower())
@@ -166,7 +172,13 @@ class SandboxTests(unittest.TestCase):
                 self.assertFalse(sandbox.run(code).ok)
 
     def test_worker_stays_disabled_without_nsjail_and_rootfs(self):
-        result = PythonSandbox(nsjail_path=None, rootfs=None).run("print('hello')")
+        with patch.dict(os.environ, {
+            "AHKMED_NSJAIL_PATH": "",
+            "AHKMED_PYTHON_ROOTFS": "",
+            "AHKMED_NSJAIL_UID_MAPPING": "",
+            "AHKMED_NSJAIL_GID_MAPPING": "",
+        }):
+            result = PythonSandbox(nsjail_path=None, rootfs=None).run("print('hello')")
         self.assertFalse(result.ok)
         self.assertIn("nsjail", result.error.lower())
 
@@ -179,8 +191,8 @@ class SandboxTests(unittest.TestCase):
         self.assertEqual(command[command.index("--uid_mapping") + 1], "65534:100000:1")
         self.assertEqual(command[command.index("--gid_mapping") + 1], "65534:100000:1")
         self.assertIn("--iface_no_lo", command)
-        self.assertEqual(command[command.index("--user") + 1], "65534")
-        self.assertEqual(command[command.index("--group") + 1], "65534")
+        self.assertNotIn("--user", command)
+        self.assertNotIn("--group", command)
         self.assertIn("--tmpfsmount", command)
         self.assertIn("--rlimit_as", command)
         self.assertEqual(command[command.index("--rlimit_fsize") + 1], "1")
