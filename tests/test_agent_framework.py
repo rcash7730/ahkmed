@@ -165,11 +165,22 @@ class SandboxTests(unittest.TestCase):
         self.assertIn("disabled", result.error.lower())
         self.assertIn("nsjail", result.error.lower())
 
-    def test_all_code_is_rejected_including_imports_and_file_access(self):
-        sandbox = PythonSandbox()
-        for code in ("import os", "open('secret.txt')", "import math"):
-            with self.subTest(code=code):
-                self.assertFalse(sandbox.run(code).ok)
+    def test_unconfigured_worker_rejects_imports_and_file_access(self):
+        # Python source is only rejected because execution is unconfigured.
+        # Once configured, imports run inside the OS jail; isolation tests
+        # verify that host files and host networking remain inaccessible.
+        with patch.dict(os.environ, {
+            "AHKMED_NSJAIL_PATH": "",
+            "AHKMED_PYTHON_ROOTFS": "",
+            "AHKMED_NSJAIL_UID_MAPPING": "",
+            "AHKMED_NSJAIL_GID_MAPPING": "",
+        }), patch("backend.agent_framework.sandbox.shutil.which", return_value=None):
+            sandbox = PythonSandbox()
+            for code in ("import os", "open('secret.txt')", "import math"):
+                with self.subTest(code=code):
+                    result = sandbox.run(code)
+                    self.assertFalse(result.ok)
+                    self.assertIn("disabled", result.error.lower())
 
     def test_worker_stays_disabled_without_nsjail_and_rootfs(self):
         with patch.dict(os.environ, {
