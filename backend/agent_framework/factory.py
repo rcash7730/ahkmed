@@ -37,6 +37,29 @@ def build_default_framework(*, library_root=None, enable_python=False, python_ro
         agent_capabilities={"knowledge": "knowledge.search", "memory": "memory.read"},
     )
     registry = ToolRegistry(permissions)
+    # Register only read-only, bounded built-in tools by default. Each call
+    # passes through persistent capability checks and the SQLite audit log.
+    query_schema = {
+        "properties": {"query": {"type": "string", "maxLength": 4000}},
+        "required": ["query"],
+        "additionalProperties": False,
+    }
+    registry.register(ToolSpec(
+        name="knowledge.search",
+        handler=lambda query: documents.search_document(query),
+        capability="knowledge.search",
+        description="Search Ahkmed's indexed document library.",
+        timeout_seconds=15,
+        argument_schema=query_schema,
+    ))
+    registry.register(ToolSpec(
+        name="memory.recall",
+        handler=lambda query: recall_memories(query),
+        capability="memory.read",
+        description="Recall relevant persistent Ahkmed memories.",
+        timeout_seconds=10,
+        argument_schema=query_schema,
+    ))
     if enable_python:
         import os
         # Missing configuration intentionally leaves execution fail-closed.
