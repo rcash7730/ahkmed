@@ -20,7 +20,8 @@ DEFAULT_SETTINGS = {
     "local_base_url": "http://127.0.0.1:11434/v1", "local_model": "llama3.1:8b",
     "temperature": 0.75, "top_p": 0.92, "min_p": 0.05, "dry_multiplier": 0.8,
     "max_tokens": 700, "auto_ltm": True, "tts_mode": "browser",
-    "image_endpoint": "https://openrouter.ai/api/v1/images/generations"
+    "image_endpoint": "https://openrouter.ai/api/v1/images/generations",
+    "agent_framework_enabled": False
 }
 
 SCHEMA_SQL = """
