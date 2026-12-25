@@ -28,3 +28,14 @@ Review \`scripts/provision_python_sandbox.sh\` before running it as root. It ins
 Set \`AHKMED_NSJAIL_PATH\` and \`AHKMED_PYTHON_ROOTFS\` in the Ahkmed service environment. The integration suite is skipped unless explicitly enabled with \`AHKMED_RUN_SANDBOX_INTEGRATION=1\`; it tests basic execution, host-file invisibility, loopback network isolation, wall-clock termination, output caps, and temporary filesystem behavior. Run it as the same service identity with the same kernel namespace permissions as the application. A passing unit suite alone does not establish OS isolation.
 
 Keep \`python.execute\` ungranted and the worker unavailable to untrusted callers until the host integration suite and additional deployment-specific escape testing pass. If the host kernel or nsjail build cannot establish the requested namespaces, the worker must remain disabled.
+
+
+## Ahkmed nsjail fork integration
+
+Build the pinned fork with `scripts/build_ahkmed_nsjail.sh`. The script verifies commit `dd41ddd0b8df31fa8da8897a3603acc40d45aaae` and installs the executable under `~/.local/bin/nsjail-ahkmed` by default. Set `AHKMED_NSJAIL_PATH` to that executable and `AHKMED_PYTHON_ROOTFS` to the administrator-provisioned rootfs in the Ahkmed service environment.
+
+The provisioner uses the configured nsjail binary rather than installing a separate distribution nsjail package. Review it before running as root because it installs host prerequisites and configures a read-only rootfs bind mount persisted in `/etc/fstab`.
+
+The worker maps inside UID/GID 65534 to subordinate host IDs using `AHKMED_NSJAIL_UID_MAPPING` and `AHKMED_NSJAIL_GID_MAPPING` (defaults `65534:100000:1`). Configure these values to match the service host's `/etc/subuid` and `/etc/subgid`. nsjail 3.6 creates a network namespace by default; the worker keeps loopback down with `--iface_no_lo` and does not pass the unsupported `--clone_newnet` option. The `--rlimit_fsize` value is in megabytes.
+
+The worker remains fail-closed. Do not grant `python.execute` or expose it to untrusted callers until the integration and adversarial tests pass on the actual deployment host.
