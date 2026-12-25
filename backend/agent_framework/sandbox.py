@@ -80,8 +80,9 @@ class PythonSandbox:
             "--chroot", self.rootfs,
             "--uid_mapping", self.uid_mapping,
             "--gid_mapping", self.gid_mapping,
-            "--user", "65534",
-            "--group", "65534",
+            # The explicit UID/GID mappings above also select the inside IDs.
+            # Do not add --user/--group: nsjail treats those as additional mappings
+            # to the invoking host UID/GID, creating duplicate inside-ID entries.
             "--time_limit", str(self.timeout_seconds),
             "--rlimit_as", str(self.memory_mb),
             "--rlimit_cpu", str(self.timeout_seconds),
