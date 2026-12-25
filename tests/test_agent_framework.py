@@ -13,7 +13,6 @@ from backend.agent_framework import (
     PythonSandbox, ToolRegistry, ToolSpec,
 )
 from backend.agent_framework.agents import GeneralAgent, KnowledgeAgent, MemoryAgent
-from backend.agent_framework.sandbox import PythonSandbox
 
 
 class PermissionTests(unittest.TestCase):
@@ -127,6 +126,49 @@ class RegistryTests(unittest.TestCase):
             registry.execute("missing", principal="user")
 
 
+class FactoryToolTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.old_db_path = storage.DB_PATH
+        storage.close_connection()
+        storage.DB_PATH = os.path.join(self.tmp.name, "factory-tests.db")
+        storage.init_db()
+
+    def tearDown(self):
+        storage.close_connection()
+        storage.DB_PATH = self.old_db_path
+        self.tmp.cleanup()
+
+    def test_factory_registers_only_permission_checked_read_only_tools_by_default(self):
+        from unittest.mock import Mock, patch
+        from backend.agent_framework.factory import build_default_framework
+
+        documents = Mock()
+        documents.search_document.return_value = ["manual result"]
+        with patch("backend.agent1_cloud_inference.call_llm", return_value=(None, "ok")), \\
+             patch("backend.agent2_ltm.recall_memories", return_value=["saved fact"]), \\
+             patch("document_processor.DocumentProcessor", return_value=documents):
+            _, registry, permissions = build_default_framework()
+
+        names = {item["name"] for item in registry.describe()}
+        self.assertEqual(names, {"knowledge.search", "memory.recall"})
+        self.assertNotIn("python.execute", names)
+        self.assertEqual(
+            registry.execute("knowledge.search", principal="user", arguments={"query": "hydraulics"}),
+            ["manual result"],
+        )
+        self.assertEqual(
+            registry.execute("memory.recall", principal="user", arguments={"query": "my preference"}),
+            ["saved fact"],
+        )
+        with self.assertRaises(PermissionDenied):
+            registry.execute("knowledge.search", principal="untrusted", arguments={"query": "secret"})
+        rows = storage.connection().execute(
+            "SELECT tool_name,status FROM agent_tool_audit ORDER BY tool_name"
+        ).fetchall()
+        self.assertEqual([(row["tool_name"], row["status"]) for row in rows],
+                         [("knowledge.search", "success"), ("memory.recall", "success")])
+
 class OrchestratorTests(unittest.TestCase):
     def setUp(self):
         self.calls = []
@@ -155,19 +197,42 @@ class OrchestratorTests(unittest.TestCase):
 
 class SandboxTests(unittest.TestCase):
     def test_execution_fails_closed_until_os_isolation_exists(self):
-        result = PythonSandbox().run("print(sum(range(5)))")
+        with patch.dict(os.environ, {
+            "AHKMED_NSJAIL_PATH": "",
+            "AHKMED_PYTHON_ROOTFS": "",
+            "AHKMED_NSJAIL_UID_MAPPING": "",
+            "AHKMED_NSJAIL_GID_MAPPING": "",
+        }), patch("backend.agent_framework.sandbox.shutil.which", return_value=None):
+            result = PythonSandbox().run("print(sum(range(5)))")
         self.assertFalse(result.ok)
         self.assertIn("disabled", result.error.lower())
         self.assertIn("nsjail", result.error.lower())
 
-    def test_all_code_is_rejected_including_imports_and_file_access(self):
-        sandbox = PythonSandbox()
-        for code in ("import os", "open('secret.txt')", "import math"):
-            with self.subTest(code=code):
-                self.assertFalse(sandbox.run(code).ok)
+    def test_unconfigured_worker_rejects_imports_and_file_access(self):
+        # Python source is only rejected because execution is unconfigured.
+        # Once configured, imports run inside the OS jail; isolation tests
+        # verify that host files and host networking remain inaccessible.
+        with patch.dict(os.environ, {
+            "AHKMED_NSJAIL_PATH": "",
+            "AHKMED_PYTHON_ROOTFS": "",
+            "AHKMED_NSJAIL_UID_MAPPING": "",
+            "AHKMED_NSJAIL_GID_MAPPING": "",
+        }), patch("backend.agent_framework.sandbox.shutil.which", return_value=None):
+            sandbox = PythonSandbox()
+            for code in ("import os", "open('secret.txt')", "import math"):
+                with self.subTest(code=code):
+                    result = sandbox.run(code)
+                    self.assertFalse(result.ok)
+                    self.assertIn("disabled", result.error.lower())
 
     def test_worker_stays_disabled_without_nsjail_and_rootfs(self):
-        result = PythonSandbox(nsjail_path=None, rootfs=None).run("print('hello')")
+        with patch.dict(os.environ, {
+            "AHKMED_NSJAIL_PATH": "",
+            "AHKMED_PYTHON_ROOTFS": "",
+            "AHKMED_NSJAIL_UID_MAPPING": "",
+            "AHKMED_NSJAIL_GID_MAPPING": "",
+        }), patch("backend.agent_framework.sandbox.shutil.which", return_value=None):
+            result = PythonSandbox(nsjail_path=None, rootfs=None).run("print('hello')")
         self.assertFalse(result.ok)
         self.assertIn("nsjail", result.error.lower())
 
@@ -176,14 +241,25 @@ class SandboxTests(unittest.TestCase):
         command = sandbox._build_command("print('safe')")
         self.assertIn("--chroot", command)
         self.assertIn("--disable_proc", command)
-        self.assertIn("--clone_newnet", command)
+        self.assertNotIn("--clone_newnet", command)
+        self.assertEqual(command[command.index("--uid_mapping") + 1], "65534:100000:1")
+        self.assertEqual(command[command.index("--gid_mapping") + 1], "65534:100000:1")
         self.assertIn("--iface_no_lo", command)
-        self.assertEqual(command[command.index("--user") + 1], "65534")
-        self.assertEqual(command[command.index("--group") + 1], "65534")
+        self.assertNotIn("--user", command)
+        self.assertNotIn("--group", command)
         self.assertIn("--tmpfsmount", command)
         self.assertIn("--rlimit_as", command)
+        self.assertEqual(command[command.index("--rlimit_fsize") + 1], "1")
         self.assertNotIn("--bindmount", command)
         self.assertEqual(command[-4:], ["-I", "-S", "-c", "print('safe')"])
+
+    def test_configuration_rejects_invalid_uid_gid_mapping(self):
+        with patch.dict(os.environ, {
+            "AHKMED_NSJAIL_UID_MAPPING": "65534:0:1",
+            "AHKMED_NSJAIL_GID_MAPPING": "65534:100000:1",
+        }):
+            sandbox = PythonSandbox(rootfs="/srv/ahkmed-python-rootfs", nsjail_path="/bin/true")
+            self.assertIn("UID/GID mappings", sandbox._configuration_error())
 
     def test_configuration_rejects_missing_rootfs_and_bad_binary(self):
         with tempfile.TemporaryDirectory() as rootfs:

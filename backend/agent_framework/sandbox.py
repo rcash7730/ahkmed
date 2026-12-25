@@ -5,6 +5,7 @@ containing /usr/bin/python3. No application files or host directories are mounte
 """
 from dataclasses import dataclass
 import os
+import re
 import selectors
 import shutil
 import signal
@@ -28,12 +29,32 @@ class PythonSandbox:
         self.timeout_seconds = max(1, min(int(timeout_seconds), 30))
         self.memory_mb = max(32, min(int(memory_mb), 512))
         self.output_limit = max(1024, min(int(output_limit), 65536))
-        self.rootfs = os.path.realpath(rootfs) if rootfs else None
-        self.nsjail_path = nsjail_path or shutil.which("nsjail")
+        configured_rootfs = rootfs or os.environ.get("AHKMED_PYTHON_ROOTFS")
+        self.rootfs = os.path.realpath(configured_rootfs) if configured_rootfs else None
+        self.nsjail_path = (
+            nsjail_path
+            or os.environ.get("AHKMED_NSJAIL_PATH")
+            or shutil.which("nsjail")
+        )
+        self.uid_mapping = os.environ.get(
+            "AHKMED_NSJAIL_UID_MAPPING", "65534:100000:1"
+        )
+        self.gid_mapping = os.environ.get(
+            "AHKMED_NSJAIL_GID_MAPPING", "65534:100000:1"
+        )
+
+    @staticmethod
+    def _valid_mapping(mapping):
+        if not isinstance(mapping, str) or not re.fullmatch(r"\d+:\d+:1", mapping):
+            return False
+        inside_id, outside_id, _ = (int(part) for part in mapping.split(":"))
+        return inside_id == 65534 and outside_id > 0
 
     def _configuration_error(self):
         if not self.nsjail_path or not os.path.isfile(self.nsjail_path) or not os.access(self.nsjail_path, os.X_OK):
             return "Python execution is disabled: nsjail is not installed or executable."
+        if not self._valid_mapping(self.uid_mapping) or not self._valid_mapping(self.gid_mapping):
+            return "Python execution is disabled: UID/GID mappings must map inside ID 65534 to one configured subordinate host ID."
         if not self.rootfs or not os.path.isdir(self.rootfs):
             return "Python execution is disabled: an administrator-provisioned rootfs is required."
         try:
@@ -57,15 +78,20 @@ class PythonSandbox:
             self.nsjail_path,
             "--mode", "o",
             "--chroot", self.rootfs,
-            "--user", "65534",
-            "--group", "65534",
-            "--time_limit", str(self.timeout_seconds),
+            "--uid_mapping", self.uid_mapping,
+            "--gid_mapping", self.gid_mapping,
+            # The explicit UID/GID mappings above also select the inside IDs.
+            # Do not add --user/--group: nsjail treats those as additional mappings
+            # to the invoking host UID/GID, creating duplicate inside-ID entries.
+            # Let the parent watchdog fire first so it can return a precise
+            # wall-clock timeout error instead of nsjail's generic signal exit.
+            "--time_limit", str(self.timeout_seconds + 1),
             "--rlimit_as", str(self.memory_mb),
             "--rlimit_cpu", str(self.timeout_seconds),
-            "--rlimit_fsize", "1048576",
+            # nsjail 3.6 interprets rlimit_fsize in megabytes, not bytes.
+            "--rlimit_fsize", "1",
             "--rlimit_nofile", "32",
             "--disable_proc",
-            "--clone_newnet",
             "--iface_no_lo",
             "--tmpfsmount", "/tmp",
             "--cwd", "/tmp",
@@ -87,7 +113,7 @@ class PythonSandbox:
         selector = selectors.DefaultSelector()
         stdout = bytearray()
         stderr = bytearray()
-        deadline = time.monotonic() + self.timeout_seconds + 1
+        deadline = time.monotonic() + self.timeout_seconds
         try:
             process = subprocess.Popen(
                 self._build_command(code),

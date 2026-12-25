@@ -6,7 +6,7 @@ from backend.agent1_cloud_inference import call_llm, export_cloud_bundle, import
 from backend.agent2_ltm import add_memory, recall_memories, ingest_conversation
 from backend.agent3_personality import parse_tavern_png, import_character_card, assemble_prompt
 from backend.agent4_voice_translate import detect_sentiment, translate_text, synthesize_cloud_tts
-from backend.agent_framework import AgentRequest, build_default_framework
+from backend.agent_framework import AgentRequest, PermissionDenied, build_default_framework
 
 WEB_DIR = os.path.join(os.path.dirname(__file__), "web")
 MIME = {".html": "text/html", ".js": "application/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png"}
@@ -189,6 +189,44 @@ class Handler(BaseHTTPRequestHandler):
             CONN.execute("UPDATE chats SET active_leaf_id=? WHERE id=?", (nid, old["chat_id"]))
             CONN.commit()
             return self._json(200, {"id": nid, "messages": get_chat_branch(old["chat_id"], nid)})
+        if path == "/api/agents/tools":
+            settings = get_settings()
+            if not settings.get("agent_framework_enabled", False):
+                return self._json(403, {"error": "Agent framework is disabled."})
+            try:
+                _, registry, _ = build_default_framework(
+                    library_root=settings.get("document_library_root"),
+                    enable_python=False,
+                )
+                return self._json(200, {"tools": registry.describe()})
+            except Exception:
+                return self._json(500, {"error": "Unable to load agent tools. Check the server log."})
+        if path == "/api/agents/tool":
+            settings = get_settings()
+            if not settings.get("agent_framework_enabled", False):
+                return self._json(403, {"error": "Agent framework is disabled."})
+            b = self._read_json()
+            name = b.get("name")
+            arguments = b.get("arguments", {})
+            if name not in ("knowledge.search", "memory.recall"):
+                return self._json(400, {"error": "Unknown or unavailable read-only tool."})
+            try:
+                _, registry, _ = build_default_framework(
+                    library_root=settings.get("document_library_root"),
+                    enable_python=False,
+                )
+                output = registry.execute(name, principal="user", arguments=arguments)
+                if isinstance(output, (str, list, dict, int, float, bool)) or output is None:
+                    safe_output = output
+                else:
+                    safe_output = str(output)
+                return self._json(200, {"tool": name, "output": safe_output})
+            except PermissionDenied as exc:
+                return self._json(403, {"error": str(exc)})
+            except (ValueError, KeyError) as exc:
+                return self._json(400, {"error": str(exc)})
+            except Exception:
+                return self._json(500, {"error": "Tool execution failed. Check the server log."})
         if path == "/api/agents/run":
             settings = get_settings()
             if not settings.get("agent_framework_enabled", False):
