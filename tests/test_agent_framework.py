@@ -13,7 +13,6 @@ from backend.agent_framework import (
     PythonSandbox, ToolRegistry, ToolSpec,
 )
 from backend.agent_framework.agents import GeneralAgent, KnowledgeAgent, MemoryAgent
-from backend.agent_framework.sandbox import PythonSandbox
 
 
 class PermissionTests(unittest.TestCase):
@@ -176,14 +175,25 @@ class SandboxTests(unittest.TestCase):
         command = sandbox._build_command("print('safe')")
         self.assertIn("--chroot", command)
         self.assertIn("--disable_proc", command)
-        self.assertIn("--clone_newnet", command)
+        self.assertNotIn("--clone_newnet", command)
+        self.assertEqual(command[command.index("--uid_mapping") + 1], "65534:100000:1")
+        self.assertEqual(command[command.index("--gid_mapping") + 1], "65534:100000:1")
         self.assertIn("--iface_no_lo", command)
         self.assertEqual(command[command.index("--user") + 1], "65534")
         self.assertEqual(command[command.index("--group") + 1], "65534")
         self.assertIn("--tmpfsmount", command)
         self.assertIn("--rlimit_as", command)
+        self.assertEqual(command[command.index("--rlimit_fsize") + 1], "1")
         self.assertNotIn("--bindmount", command)
         self.assertEqual(command[-4:], ["-I", "-S", "-c", "print('safe')"])
+
+    def test_configuration_rejects_invalid_uid_gid_mapping(self):
+        with patch.dict(os.environ, {
+            "AHKMED_NSJAIL_UID_MAPPING": "65534:0:1",
+            "AHKMED_NSJAIL_GID_MAPPING": "65534:100000:1",
+        }):
+            sandbox = PythonSandbox(rootfs="/srv/ahkmed-python-rootfs", nsjail_path="/usr/bin/nsjail")
+            self.assertIn("UID/GID mappings", sandbox._configuration_error())
 
     def test_configuration_rejects_missing_rootfs_and_bad_binary(self):
         with tempfile.TemporaryDirectory() as rootfs:
