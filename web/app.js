@@ -331,15 +331,45 @@ function renderSettings() {
   $("s-dry").value = s.dry_multiplier ?? 0.8;
   $("s-tts").value = s.tts_mode || "browser";
   $("dan-mode-toggle").checked = s.dan_mode || false;
+  $("agent-framework-toggle").checked = !!s.agent_framework_enabled;
   $("dan-mode-badge").style.display = s.dan_mode ? "inline-block" : "none";
 }
+
+$("agent-run-btn").onclick = async () => {
+  const prompt = $("agent-prompt").value.trim();
+  if (!prompt) {
+    $("agent-status").textContent = "Enter a task first.";
+    return;
+  }
+  const button = $("agent-run-btn");
+  button.disabled = true;
+  $("agent-status").textContent = "Running agent...";
+  $("agent-result").textContent = "";
+  try {
+    const result = await api("/api/agents/run", {
+      method: "POST",
+      body: JSON.stringify({ text: prompt, agent: $("agent-choice").value || undefined,
+        conversation_id: state.currentChatId || undefined })
+    });
+    if (result.error) throw new Error(result.error);
+    $("agent-status").textContent = "Completed · " + result.agent + " · " + result.route_reason;
+    $("agent-result").textContent = typeof result.output === "string"
+      ? result.output : JSON.stringify(result.output, null, 2);
+  } catch (error) {
+    $("agent-status").textContent = "Agent request failed.";
+    $("agent-result").textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+};
 
 $("save-settings-btn").onclick = async () => {
   await api("/api/settings", { method: "POST", body: JSON.stringify({
     provider: $("s-provider").value, cloud_base_url: $("s-cloud-url").value, cloud_api_key: $("s-cloud-key").value,
     cloud_model: $("s-cloud-model").value, local_base_url: $("s-local-url").value, local_model: $("s-local-model").value,
     temperature: parseFloat($("s-temp").value), dry_multiplier: parseFloat($("s-dry").value), tts_mode: $("s-tts").value,
-    dan_mode: $("dan-mode-toggle").checked
+    dan_mode: $("dan-mode-toggle").checked,
+    agent_framework_enabled: $("agent-framework-toggle").checked
   }) });
   $("s-cloud-key").value = "";
   await bootstrap();
