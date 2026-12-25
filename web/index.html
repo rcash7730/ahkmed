@@ -13,6 +13,7 @@
     <span id="dan-mode-badge" style="margin-left:10px;padding:2px 8px;background:var(--accent);color:#fff;border-radius:99px;font-size:11px;display:none">DAN MODE</span>
     <nav id="tabs">
       <button data-tab="chat" class="active">Chat</button>
+      <button data-tab="agents">Agents</button>
       <button data-tab="hub">Personalities</button>
       <button data-tab="memory">Memory &amp; KG</button>
       <button data-tab="miniapps">Mini-Apps</button>
@@ -100,6 +101,29 @@
       </div>
     </section>
 
+    <section id="tab-agents" class="tab">
+      <div class="card">
+        <strong>Agent Workspace</strong>
+        <p style="font-size:13px;color:var(--muted)">Route a task to Ahkmed's specialized agents. Python execution remains disabled while sandbox security work is finalized.</p>
+        <div class="grid">
+          <label>Agent
+            <select id="agent-choice">
+              <option value="">Automatic routing</option>
+              <option value="general">General</option>
+              <option value="knowledge">Knowledge / Documents</option>
+              <option value="memory">Memory</option>
+              <option value="coding">Coding</option>
+              <option value="research">Research</option>
+            </select>
+          </label>
+        </div>
+        <textarea id="agent-prompt" rows="5" placeholder="Give Ahkmed a task..."></textarea>
+        <button class="btn" id="agent-run-btn">Run Agent</button>
+        <div id="agent-status" role="status" style="font-size:12px;color:var(--muted);margin-top:8px"></div>
+        <pre id="agent-result" style="white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;background:var(--panel);border:1px solid var(--border);border-radius:8px;min-height:40px"></pre>
+      </div>
+    </section>
+
     <section id="tab-memory" class="tab">
       <div class="card">
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
@@ -139,6 +163,7 @@
           <label>DRY Multiplier <input id="s-dry" type="number" step="0.05" /></label>
           <label>TTS Mode <select id="s-tts"><option value="browser">Browser Speech</option><option value="cloud">Cloud TTS (/audio/speech)</option></select></label>
           <label style="display:flex;align-items:center;gap:6px">DAN Mode <input type="checkbox" id="dan-mode-toggle" /></label>
+          <label style="display:flex;align-items:center;gap:6px">Enable agent workspace <input type="checkbox" id="agent-framework-toggle" /></label>
         </div>
         <button class="btn" id="save-settings-btn">Save Settings</button>
       </div>
