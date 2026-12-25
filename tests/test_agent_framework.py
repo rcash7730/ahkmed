@@ -126,6 +126,49 @@ class RegistryTests(unittest.TestCase):
             registry.execute("missing", principal="user")
 
 
+class FactoryToolTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.old_db_path = storage.DB_PATH
+        storage.close_connection()
+        storage.DB_PATH = os.path.join(self.tmp.name, "factory-tests.db")
+        storage.init_db()
+
+    def tearDown(self):
+        storage.close_connection()
+        storage.DB_PATH = self.old_db_path
+        self.tmp.cleanup()
+
+    def test_factory_registers_only_permission_checked_read_only_tools_by_default(self):
+        from unittest.mock import Mock, patch
+        from backend.agent_framework.factory import build_default_framework
+
+        documents = Mock()
+        documents.search_document.return_value = ["manual result"]
+        with patch("backend.agent1_cloud_inference.call_llm", return_value=(None, "ok")), \\
+             patch("backend.agent2_ltm.recall_memories", return_value=["saved fact"]), \\
+             patch("document_processor.DocumentProcessor", return_value=documents):
+            _, registry, permissions = build_default_framework()
+
+        names = {item["name"] for item in registry.describe()}
+        self.assertEqual(names, {"knowledge.search", "memory.recall"})
+        self.assertNotIn("python.execute", names)
+        self.assertEqual(
+            registry.execute("knowledge.search", principal="user", arguments={"query": "hydraulics"}),
+            ["manual result"],
+        )
+        self.assertEqual(
+            registry.execute("memory.recall", principal="user", arguments={"query": "my preference"}),
+            ["saved fact"],
+        )
+        with self.assertRaises(PermissionDenied):
+            registry.execute("knowledge.search", principal="untrusted", arguments={"query": "secret"})
+        rows = storage.connection().execute(
+            "SELECT tool_name,status FROM agent_tool_audit ORDER BY tool_name"
+        ).fetchall()
+        self.assertEqual([(row["tool_name"], row["status"]) for row in rows],
+                         [("knowledge.search", "success"), ("memory.recall", "success")])
+
 class OrchestratorTests(unittest.TestCase):
     def setUp(self):
         self.calls = []
