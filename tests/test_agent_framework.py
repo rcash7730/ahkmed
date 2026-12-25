@@ -159,7 +159,7 @@ class SandboxTests(unittest.TestCase):
             "AHKMED_PYTHON_ROOTFS": "",
             "AHKMED_NSJAIL_UID_MAPPING": "",
             "AHKMED_NSJAIL_GID_MAPPING": "",
-        }):
+        }), patch("backend.agent_framework.sandbox.shutil.which", return_value=None):
             result = PythonSandbox().run("print(sum(range(5)))")
         self.assertFalse(result.ok)
         self.assertIn("disabled", result.error.lower())
@@ -177,7 +177,7 @@ class SandboxTests(unittest.TestCase):
             "AHKMED_PYTHON_ROOTFS": "",
             "AHKMED_NSJAIL_UID_MAPPING": "",
             "AHKMED_NSJAIL_GID_MAPPING": "",
-        }):
+        }), patch("backend.agent_framework.sandbox.shutil.which", return_value=None):
             result = PythonSandbox(nsjail_path=None, rootfs=None).run("print('hello')")
         self.assertFalse(result.ok)
         self.assertIn("nsjail", result.error.lower())
