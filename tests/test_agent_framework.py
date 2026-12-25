@@ -192,7 +192,7 @@ class SandboxTests(unittest.TestCase):
             "AHKMED_NSJAIL_UID_MAPPING": "65534:0:1",
             "AHKMED_NSJAIL_GID_MAPPING": "65534:100000:1",
         }):
-            sandbox = PythonSandbox(rootfs="/srv/ahkmed-python-rootfs", nsjail_path="/usr/bin/nsjail")
+            sandbox = PythonSandbox(rootfs="/srv/ahkmed-python-rootfs", nsjail_path="/bin/true")
             self.assertIn("UID/GID mappings", sandbox._configuration_error())
 
     def test_configuration_rejects_missing_rootfs_and_bad_binary(self):
