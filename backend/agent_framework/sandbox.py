@@ -83,7 +83,9 @@ class PythonSandbox:
             # The explicit UID/GID mappings above also select the inside IDs.
             # Do not add --user/--group: nsjail treats those as additional mappings
             # to the invoking host UID/GID, creating duplicate inside-ID entries.
-            "--time_limit", str(self.timeout_seconds),
+            # Let the parent watchdog fire first so it can return a precise
+            # wall-clock timeout error instead of nsjail's generic signal exit.
+            "--time_limit", str(self.timeout_seconds + 1),
             "--rlimit_as", str(self.memory_mb),
             "--rlimit_cpu", str(self.timeout_seconds),
             # nsjail 3.6 interprets rlimit_fsize in megabytes, not bytes.
@@ -111,7 +113,7 @@ class PythonSandbox:
         selector = selectors.DefaultSelector()
         stdout = bytearray()
         stderr = bytearray()
-        deadline = time.monotonic() + self.timeout_seconds + 1
+        deadline = time.monotonic() + self.timeout_seconds
         try:
             process = subprocess.Popen(
                 self._build_command(code),
